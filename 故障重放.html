@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Raft 故障重放</title>
+<style>
+:root{--ink:#17343a;--dim:#597175;--line:#d7e3e2;--teal:#006f63;--pale:#e3f4ef;--red:#ae3828;--alert:#fdf0e9;--mono:Consolas,"SFMono-Regular",monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f2f6f5;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{background:white;border:1px solid var(--line);border-radius:8px;min-height:36px;padding:7px 13px;font-size:13px;font-weight:600}
+button:hover:enabled,select:hover{border-color:#78aaa3;background:#edf7f4}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #3caaa1;outline-offset:2px}
+[hidden]{display:none!important}
+header{border-bottom:1px solid var(--line);background:white}
+.wrap{max-width:1260px;padding:0 30px;margin:auto}
+.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{min-height:70px;justify-content:space-between;padding-top:12px;padding-bottom:12px}
+h1,h2,p{margin:0}
+h1{font-size:19px;letter-spacing:.2px}
+.logo{height:36px;width:36px;background:var(--teal);border-radius:10px;padding:5px}
+.mono{font-family:var(--mono)}
+.meta{color:var(--dim);font-size:13px}
+#export{display:inline-flex;align-items:center;gap:7px}
+.hero{margin:22px 0 17px;background:#153d40;color:white;border-radius:16px;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:25px;align-items:center;padding:24px 28px;position:relative}
+.hero:before{content:"";position:absolute;width:380px;height:380px;border-radius:50%;right:140px;top:-198px;background:repeating-radial-gradient(ellipse at center,transparent 0 15px,#5eb7a317 16px 17px);pointer-events:none}
+.hero>*{position:relative}
+.kicker{display:flex;align-items:center;gap:9px;color:#a4d8cc;font-weight:600;font-size:12px;letter-spacing:1px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#72e2c2}
+.warn .dot{background:#ffac85}
+h2{font-size:clamp(21px,2.2vw,28px);font-weight:650;line-height:1.35;overflow-wrap:anywhere;margin:8px 0}
+.hero p{font-size:13px;color:#c5dfdc}
+#stats{padding-left:28px;border-left:1px solid #578380;min-width:274px}
+.count{display:flex;align-items:center;gap:12px;line-height:1.1;margin-bottom:8px}
+.count b{font:600 32px var(--mono)}
+.count i{font-style:normal;color:#9ecbc4;font-size:20px}
+.count small{color:#94e5cd;font-size:13px;font-weight:600}
+.tabs{justify-content:space-between;margin-bottom:14px}
+.segment{display:inline-flex;gap:4px;padding:4px;background:#e1eae8;border-radius:11px}
+.segment button{background:none;border-color:transparent;color:var(--dim);padding:6px 13px;min-height:33px}
+.segment button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #163c3920;color:var(--teal)}
+.tabs label{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;cursor:pointer}
+#control{appearance:none;position:relative;margin:0;width:36px;height:21px;border:0;border-radius:20px;background:#8b9fa1;cursor:pointer}
+#control:checked{background:var(--teal)}
+#control:before{content:"";width:15px;height:15px;border-radius:50%;position:absolute;top:3px;left:3px;background:white}
+#control:checked:before{left:18px}
+.shell{display:grid;grid-template-columns:255px minmax(0,1fr);gap:16px;align-items:stretch}
+.panel{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 4px #1b454804;overflow:hidden}
+.sequence{display:flex;flex-direction:column}
+.sectionhead{padding:16px 16px 12px;justify-content:space-between}
+.sectionhead b{font-size:15px}
+.small{color:var(--dim);font-size:12px}
+#steps{height:0;min-height:260px;flex:1;overflow:auto;padding:0 8px 9px;scrollbar-width:thin}
+#steps button{display:grid;grid-template-columns:25px 1fr auto;align-items:center;text-align:left;gap:5px;width:100%;padding:10px 7px;margin:2px 0;border:1px solid transparent;color:#385356;font:13px/1.4 var(--mono);overflow-wrap:anywhere}
+#steps button span:first-child{font-size:12px;color:#738b8d;text-align:center}
+#steps button[aria-current=true]{background:var(--pale);color:#005c53;border-color:#aed9ce}
+#steps button.bad{color:var(--red)}
+#steps button.bad[aria-current=true]{background:var(--alert);border-color:#f4c2ad}
+#steps .tick{width:7px;height:7px;border-radius:50%;background:#007c6f}
+#steps .bad .tick{background:#de5b39}
+#steps .removed{color:#809395}
+.legend{padding:11px 15px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
+.legend .dot{background:var(--teal);margin-right:6px}
+.stage{display:flex;flex-direction:column}
+.event{padding:16px 21px 15px;background:#eef8f4;border-bottom:1px solid var(--line);min-height:93px;overflow-wrap:anywhere}
+.event.bad{background:var(--alert);border-color:#f8d6c5}
+.event .pill{background:#d4eee5;color:#006153;border-radius:5px;font-size:12px;font-weight:650;padding:3px 8px}
+.event.bad .pill{background:#f8cebd;color:#8f2f1e}
+.event strong{font:600 16px var(--mono)}
+.event p{margin-top:7px;color:#355b57}
+.event.bad p{color:#843422}
+#time{margin-left:auto}
+.scene{display:grid;grid-template-columns:minmax(220px,34%) minmax(0,1fr);align-items:stretch;flex:1}
+.map{padding:8px 8px 12px;border-right:1px solid var(--line);background-color:#fbfdfd;background-image:radial-gradient(#dce8e6 .9px,transparent .9px);background-size:15px 15px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#graph{display:block;width:100%;height:205px;max-width:320px}
+#maptext{font-weight:600;font-size:12px;text-align:center;line-height:1.65;overflow-wrap:anywhere}
+#maptext.cut{color:var(--red)}
+.detail{min-width:0;padding:17px 18px 13px;display:flex;flex-direction:column;justify-content:space-between}
+.tablehead{justify-content:space-between;gap:7px;margin-bottom:9px}
+.tablehead strong{font-size:15px}
+select{border:1px solid var(--line);border-radius:7px;padding:5px 8px;font:13px var(--mono);max-width:148px;background:white}
+.scroll{overflow:auto}
+table{width:100%;font-size:13px;white-space:nowrap;border-collapse:collapse;text-align:right}
+th{font-size:12px;color:var(--dim);font-weight:500}
+td,th{padding:8px 5px}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td{border-top:1px solid #e5edeb;font:14px var(--mono)}
+td:first-child{font-size:13px;font-weight:600}
+td small{font:11px "Microsoft YaHei",sans-serif;color:var(--dim);padding-left:6px}
+td.leader,td.leader small{color:var(--teal)}
+td.value{font-weight:700;color:var(--teal);max-width:115px;white-space:normal;overflow-wrap:anywhere}
+tr.off td{color:#8b9c9f}
+tr.behind td.value{color:var(--red);background:#fff1e9}
+.counters{margin-top:9px;border-top:1px solid var(--line);padding-top:10px;justify-content:space-between;gap:6px}
+.counters b{font:600 13px var(--mono);color:var(--ink)}
+.controls{border-top:1px solid var(--line);padding:12px 19px 16px}
+.track{display:flex;gap:13px;align-items:center;margin-bottom:11px;font:12px var(--mono);color:var(--dim)}
+#slider{width:100%;margin:0;accent-color:var(--teal);cursor:pointer}
+#position{white-space:nowrap}
+.transport{gap:7px}
+.transport button{min-width:72px}
+#play{background:var(--teal);color:white;border-color:var(--teal)}
+#play:hover{background:#005c53}
+#jump{color:var(--red);margin-left:auto}
+#jump:disabled{opacity:.65}
+details{margin:15px 0 30px}
+summary{padding:13px 17px;font-size:13px;font-weight:600;cursor:pointer}
+.notes{padding:0 18px 18px;display:grid;grid-template-columns:1fr 1fr;gap:22px}
+pre{margin:0;padding:15px;background:#f1f6f5;border-radius:8px;font:13px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.notes p{margin:5px 0 11px;font-size:13px;color:#4c686d}
+@media(max-width:1040px){.wrap{padding-left:16px;padding-right:16px}.shell{grid-template-columns:208px minmax(0,1fr);gap:10px}.scene{grid-template-columns:205px minmax(0,1fr)}.detail{padding-left:12px;padding-right:12px}.hero{padding:20px}.count b{font-size:27px}}
+@media(max-width:890px){.shell{display:flex;flex-direction:column}.sequence{order:2}#steps{height:218px;min-height:0;flex:auto}.scene{grid-template-columns:32% minmax(0,1fr)}.hero{grid-template-columns:1fr;gap:14px}#stats{padding:0;min-width:0;border:0}.count{margin:0}.bar .meta{display:none}}
+@media(max-width:650px){.wrap{padding-left:10px;padding-right:10px}.hero{margin-top:12px;padding:18px}.scene,.notes{grid-template-columns:1fr}.map{border:0;border-bottom:1px solid var(--line)}#graph{height:164px}.event{padding:13px}.controls{padding:12px}.transport button{min-width:0;padding:6px 9px}#jump{margin-left:0}.tabs{gap:9px}.tabs label{margin-left:5px}.detail{padding:12px}.bar{gap:6px}h1{font-size:17px}.bar .row{gap:7px}#export{font-size:12px;padding:6px 10px}.event .row{gap:7px}#time{margin-left:0}.small{font-size:11px}}
+</style>
+</head>
+<body>
+<header><div class="wrap row bar">
+<div class="row"><svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 5 5 21h18Z" fill="none" stroke="#a2ecdb" stroke-width="2"/><g fill="white"><circle cx="14" cy="5" r="4"/><circle cx="5" cy="21" r="4"/><circle cx="23" cy="21" r="4"/></g></svg>
+<h1>Raft 故障重放</h1><span class="meta" id="meta"></span></div>
+<button id="export"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 12v5h14v-5"/></svg>导出当前用例</button>
+</div></header>
+<main class="wrap">
+<section class="hero" id="hero">
+<div><div class="kicker"><span class="dot"></span><span id="verdict"></span></div>
+<h2 id="headline"></h2><p id="summary"></p></div>
+<div id="stats"><div class="count" id="count"></div><p id="trials"></p></div>
+</section>
+<div class="tabs row">
+<div class="segment"><button id="original"></button><button id="reduced"></button></div>
+<label id="toggle"><input type="checkbox" role="switch" id="control">ReadIndex 安全对照</label>
+</div>
+<div class="shell">
+<section class="panel sequence">
+<div class="sectionhead row"><b>操作序列</b><span class="small" id="stepHint"></span></div>
+<div id="steps" aria-label="操作列表"></div>
+<div class="legend" id="legend"></div>
+</section>
+<section class="panel stage">
+<div class="event" id="event" aria-live="polite">
+<div class="row"><span class="pill" id="flag"></span><strong id="action"></strong><span id="time" class="small mono"></span></div>
+<p id="detail"></p>
+</div>
+<div class="scene">
+<div class="map"><svg id="graph" viewBox="0 0 286 222" role="img" aria-label="节点连通图"></svg><div id="maptext"></div></div>
+<div class="detail">
+<div><div class="row tablehead"><strong>副本状态</strong><label class="small">观察键 &nbsp;<select id="key"></select></label></div>
+<div class="scroll"><table>
+<thead><tr><th>节点</th><th title="当前任期">任期</th><th title="日志末索引">日志末</th><th>提交</th><th>应用</th><th title="最近快照索引">快照</th><th>键数</th><th>键值</th></tr></thead><tbody id="rows"></tbody>
+</table></div></div>
+<div class="row small counters"><span id="sent"></span><span id="dropped"></span><span id="consistency"></span></div>
+</div>
+</div>
+<div class="controls">
+<div class="track"><input id="slider" type="range" min="0" step="1" aria-label="拖动重放进度"><span id="position"></span></div>
+<div class="row transport">
+<button id="prev" title="左方向键">上一步</button><button id="play" title="空格键">▶ 播放</button><button id="next" title="右方向键">下一步</button>
+<select id="speed" aria-label="播放速度"><option value="1700">0.5×</option><option value="850" selected>1×</option><option value="425">2×</option></select>
+<button id="jump">定位异常</button>
+</div></div>
+</section>
+</div>
+<details class="panel"><summary>查看用例与判定依据</summary>
+<div class="notes"><pre id="source"></pre><div>
+<b>如何阅读</b><p>节点图显示当前的网络连接。红色虚线表示分区，灰色节点已宕机。键数只计用户数据，∅ 表示键不存在。时间为模拟时钟，操作结束时记录一帧。</p>
+<b>如何判定</b><p id="method"></p>
+<b>如何重跑</b><p>导出 .raft 文件到项目目录后执行下列命令。页面只展示已计算的轨迹，重新执行需要本地 Rust 环境。</p><pre id="command"></pre>
+</div></div></details>
+</main>
+<script type="application/json" id="data">{"seed":"303","trials":52,"invalid":17,"accepted":8,"runs":[{"tag":"original","local":true,"steps":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"case":"raft-case 1\nseed 303\nnodes 3\nmode local-demo\nput stock 8\nput route east\ncrash 2\nwait 180\nrestart 2\nwait 400\nget route\nisolate 1\nwait 120\nput stock 2\nput note paper\nprobe 1 stock\nheal\nwait 300\nget stock\ndelete note\n","frames":[{"time":500,"action":"初始化","detail":"集群完成首次选举，N3 当选主节点。","key":"","failed":false,"split":0,"dropped":0,"delivered":108,"nodes":[{"id":1,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":2,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}}]},{"time":620,"action":"put stock 8","detail":"主节点 N3 已确认写入 stock = 8。","key":"stock","failed":false,"split":0,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":740,"action":"put route east","detail":"主节点 N3 已确认写入 route = east。","key":"route","failed":false,"split":0,"dropped":0,"delivered":180,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":740,"action":"crash 2","detail":"N2 宕机，模拟磁盘执行掉电恢复规则。","key":"","failed":false,"split":0,"dropped":0,"delivered":180,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Offline","term":0,"last":0,"committed":0,"applied":0,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":920,"action":"wait 180","detail":"推进仿真时钟 180 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":0,"delivered":204,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Offline","term":0,"last":0,"committed":0,"applied":0,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":920,"action":"restart 2","detail":"N2 从模拟磁盘重启，等待日志追赶。","key":"","failed":false,"split":0,"dropped":0,"delivered":204,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1320,"action":"wait 400","detail":"推进仿真时钟 400 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":0,"delivered":316,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1440,"action":"get route","detail":"ReadIndex · N3 读取 route 得到 east，最近确认值为 east。","key":"route","failed":false,"split":0,"dropped":0,"delivered":352,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1440,"action":"isolate 1","detail":"切断 N1 与其他节点之间的新消息，已在途的消息仍可到达。","key":"","failed":false,"split":1,"dropped":0,"delivered":352,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1560,"action":"wait 120","detail":"推进仿真时钟 120 ms，处理选举、心跳和消息。","key":"","failed":false,"split":1,"dropped":10,"delivered":368,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1680,"action":"put stock 2","detail":"主节点 N3 已确认写入 stock = 2。","key":"stock","failed":false,"split":1,"dropped":19,"delivered":386,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":4,"committed":4,"applied":4,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":4,"committed":4,"applied":4,"snapshot":0,"rows":{"route":"east","stock":"2"}}]},{"time":1800,"action":"put note paper","detail":"主节点 N3 已确认写入 note = paper。","key":"note","failed":false,"split":1,"dropped":30,"delivered":404,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":1920,"action":"probe 1 stock","detail":"演示直读 · N1 读取 stock 得到 8，最近确认值为 2。","key":"stock","failed":true,"split":1,"dropped":40,"delivered":420,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":1920,"action":"heal","detail":"网络重新连通，副本仍需等待后续消息才能追平。","key":"","failed":false,"split":0,"dropped":40,"delivered":420,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2220,"action":"wait 300","detail":"推进仿真时钟 300 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":40,"delivered":500,"nodes":[{"id":1,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2340,"action":"get stock","detail":"ReadIndex · N3 读取 stock 得到 2，最近确认值为 2。","key":"stock","failed":false,"split":0,"dropped":40,"delivered":536,"nodes":[{"id":1,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2460,"action":"delete note","detail":"主节点 N3 已确认删除 note。","key":"note","failed":false,"split":0,"dropped":40,"delivered":572,"nodes":[{"id":1,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}}]},{"time":3460,"action":"恢复核对","detail":"恢复所有节点与网络，等待 1,000 ms。各副本的应用索引和完整用户数据已一致。","key":"","failed":false,"split":0,"dropped":40,"delivered":836,"nodes":[{"id":1,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}}]}],"witness":{"reader":1,"local":true,"key":"stock","observed":"8","expected":"2"}},{"tag":"reduced","local":true,"steps":[1,8,10,12],"case":"raft-case 1\nseed 303\nnodes 3\nmode local-demo\nput stock 8\nisolate 1\nput stock 2\nprobe 1 stock\n","frames":[{"time":500,"action":"初始化","detail":"集群完成首次选举，N3 当选主节点。","key":"","failed":false,"split":0,"dropped":0,"delivered":108,"nodes":[{"id":1,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":2,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}}]},{"time":620,"action":"put stock 8","detail":"主节点 N3 已确认写入 stock = 8。","key":"stock","failed":false,"split":0,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":620,"action":"isolate 1","detail":"切断 N1 与其他节点之间的新消息，已在途的消息仍可到达。","key":"","failed":false,"split":1,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":740,"action":"put stock 2","detail":"主节点 N3 已确认写入 stock = 2。","key":"stock","failed":false,"split":1,"dropped":9,"delivered":162,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]},{"time":860,"action":"probe 1 stock","detail":"演示直读 · N1 读取 stock 得到 8，最近确认值为 2。","key":"stock","failed":true,"split":1,"dropped":21,"delivered":178,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]},{"time":1860,"action":"恢复核对","detail":"恢复所有节点与网络，等待 1,000 ms。各副本的应用索引和完整用户数据已一致。","key":"","failed":false,"split":0,"dropped":21,"delivered":450,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]}],"witness":{"reader":1,"local":true,"key":"stock","observed":"8","expected":"2"}},{"tag":"control","local":false,"steps":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],"case":"raft-case 1\nseed 303\nnodes 3\nmode safe\nput stock 8\nput route east\ncrash 2\nwait 180\nrestart 2\nwait 400\nget route\nisolate 1\nwait 120\nput stock 2\nput note paper\nprobe 1 stock\nheal\nwait 300\nget stock\ndelete note\n","frames":[{"time":500,"action":"初始化","detail":"集群完成首次选举，N3 当选主节点。","key":"","failed":false,"split":0,"dropped":0,"delivered":108,"nodes":[{"id":1,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":2,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}}]},{"time":620,"action":"put stock 8","detail":"主节点 N3 已确认写入 stock = 8。","key":"stock","failed":false,"split":0,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":740,"action":"put route east","detail":"主节点 N3 已确认写入 route = east。","key":"route","failed":false,"split":0,"dropped":0,"delivered":180,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":740,"action":"crash 2","detail":"N2 宕机，模拟磁盘执行掉电恢复规则。","key":"","failed":false,"split":0,"dropped":0,"delivered":180,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Offline","term":0,"last":0,"committed":0,"applied":0,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":920,"action":"wait 180","detail":"推进仿真时钟 180 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":0,"delivered":204,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Offline","term":0,"last":0,"committed":0,"applied":0,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":920,"action":"restart 2","detail":"N2 从模拟磁盘重启，等待日志追赶。","key":"","failed":false,"split":0,"dropped":0,"delivered":204,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1320,"action":"wait 400","detail":"推进仿真时钟 400 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":0,"delivered":316,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1440,"action":"get route","detail":"ReadIndex · N3 读取 route 得到 east，最近确认值为 east。","key":"route","failed":false,"split":0,"dropped":0,"delivered":352,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1440,"action":"isolate 1","detail":"切断 N1 与其他节点之间的新消息，已在途的消息仍可到达。","key":"","failed":false,"split":1,"dropped":0,"delivered":352,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1560,"action":"wait 120","detail":"推进仿真时钟 120 ms，处理选举、心跳和消息。","key":"","failed":false,"split":1,"dropped":10,"delivered":368,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}}]},{"time":1680,"action":"put stock 2","detail":"主节点 N3 已确认写入 stock = 2。","key":"stock","failed":false,"split":1,"dropped":19,"delivered":386,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":4,"committed":4,"applied":4,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":4,"committed":4,"applied":4,"snapshot":0,"rows":{"route":"east","stock":"2"}}]},{"time":1800,"action":"put note paper","detail":"主节点 N3 已确认写入 note = paper。","key":"note","failed":false,"split":1,"dropped":30,"delivered":404,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":1920,"action":"probe 1 stock","detail":"ReadIndex · N3 读取 stock 得到 2，最近确认值为 2。","key":"stock","failed":false,"split":1,"dropped":41,"delivered":422,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":1920,"action":"heal","detail":"网络重新连通，副本仍需等待后续消息才能追平。","key":"","failed":false,"split":0,"dropped":41,"delivered":422,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"route":"east","stock":"8"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2220,"action":"wait 300","detail":"推进仿真时钟 300 ms，处理选举、心跳和消息。","key":"","failed":false,"split":0,"dropped":41,"delivered":502,"nodes":[{"id":1,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2340,"action":"get stock","detail":"ReadIndex · N3 读取 stock 得到 2，最近确认值为 2。","key":"stock","failed":false,"split":0,"dropped":41,"delivered":538,"nodes":[{"id":1,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":5,"committed":5,"applied":5,"snapshot":0,"rows":{"note":"paper","route":"east","stock":"2"}}]},{"time":2460,"action":"delete note","detail":"主节点 N3 已确认删除 note。","key":"note","failed":false,"split":0,"dropped":41,"delivered":574,"nodes":[{"id":1,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}}]},{"time":3460,"action":"恢复核对","detail":"恢复所有节点与网络，等待 1,000 ms。各副本的应用索引和完整用户数据已一致。","key":"","failed":false,"split":0,"dropped":41,"delivered":838,"nodes":[{"id":1,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":2,"role":"Follower","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}},{"id":3,"role":"Leader","term":1,"last":6,"committed":6,"applied":6,"snapshot":0,"rows":{"route":"east","stock":"2"}}]}],"witness":null},{"tag":"reduced-control","local":false,"steps":[1,8,10,12],"case":"raft-case 1\nseed 303\nnodes 3\nmode safe\nput stock 8\nisolate 1\nput stock 2\nprobe 1 stock\n","frames":[{"time":500,"action":"初始化","detail":"集群完成首次选举，N3 当选主节点。","key":"","failed":false,"split":0,"dropped":0,"delivered":108,"nodes":[{"id":1,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":2,"role":"Follower","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}},{"id":3,"role":"Leader","term":1,"last":1,"committed":1,"applied":1,"snapshot":0,"rows":{}}]},{"time":620,"action":"put stock 8","detail":"主节点 N3 已确认写入 stock = 8。","key":"stock","failed":false,"split":0,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":620,"action":"isolate 1","detail":"切断 N1 与其他节点之间的新消息，已在途的消息仍可到达。","key":"","failed":false,"split":1,"dropped":0,"delivered":144,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":3,"role":"Leader","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}}]},{"time":740,"action":"put stock 2","detail":"主节点 N3 已确认写入 stock = 2。","key":"stock","failed":false,"split":1,"dropped":9,"delivered":162,"nodes":[{"id":1,"role":"Follower","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]},{"time":860,"action":"probe 1 stock","detail":"ReadIndex · N3 读取 stock 得到 2，最近确认值为 2。","key":"stock","failed":false,"split":1,"dropped":22,"delivered":180,"nodes":[{"id":1,"role":"PreCandidate","term":1,"last":2,"committed":2,"applied":2,"snapshot":0,"rows":{"stock":"8"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]},{"time":1860,"action":"恢复核对","detail":"恢复所有节点与网络，等待 1,000 ms。各副本的应用索引和完整用户数据已一致。","key":"","failed":false,"split":0,"dropped":22,"delivered":452,"nodes":[{"id":1,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":2,"role":"Follower","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}},{"id":3,"role":"Leader","term":1,"last":3,"committed":3,"applied":3,"snapshot":0,"rows":{"stock":"2"}}]}],"witness":null}]}</script>
+<script>
+'use strict';
+const $ = id=>document.getElementById(id);
+const data = JSON.parse($('data').textContent);
+const runs = data.runs;
+const hasReduction = runs.length >= 2, hasControl = runs.length === 4;
+const labels = {Leader:'主节点',Follower:'跟随者',PreCandidate:'预候选',Candidate:'候选',Offline:'宕机'};
+const set = (id,s)=>{$(id).textContent=s};
+const failure = run=>run.frames.findIndex(f=>f.failed);
+const original = runs[0], reduced = runs[1];
+const witness = original.witness;
+let short = hasReduction, run = short ? reduced : original, index=0, timer=null;
+set('meta', '种子 '+data.seed+'   /   '+original.frames[0].nodes.length+' 节点   /   离线轨迹');
+set('original','原始用例 · '+original.steps.length+' 步');
+$('reduced').hidden=!hasReduction;
+$('toggle').hidden=!hasControl;
+$('stats').hidden=!hasReduction;
+$('jump').hidden=!witness;
+if(hasReduction){
+  set('reduced','缩减用例 · '+reduced.steps.length+' 步');
+  const a=original.steps.length, b=reduced.steps.length;
+  $('count').innerHTML='<b>'+a+'</b><i>→</i><b>'+b+'</b> 步 <small>减少 '+Math.round((1-b/a)*100)+'%</small>';
+  set('trials','实测 '+data.trials+' 个候选 · '+data.invalid+' 个无效或未判定');
+}
+function summary(){
+  const safe=$('control').checked;
+  const w=run.witness;
+  $('hero').classList.toggle('warn',!!w);
+  set('verdict',w?(w.local?'演示故障  /  已证实读异常':'已证实读异常'):(safe?'安全对照  /  校验通过':'校验通过'));
+  if(w){
+    set('headline',w.key+' 已确认 '+w.expected+'，N'+w.reader+' 却读到 '+w.observed);
+    set('summary',w.local?'此用例故意绕过 ReadIndex，直接读取副本。恢复网络后，所有副本最终追平。':'线性一致性校验发现读数与已确认的写入不符。');
+  }else if(safe && witness){
+    set('headline','通过 ReadIndex 读到 '+witness.key+' = '+witness.expected);
+    set('summary','保留相同的操作序列与故障。探测请求交给主节点，经多数派确认后读取。');
+  }else{
+    set('headline','本次未发现读异常');
+    set('summary','操作历史通过线性一致性校验，恢复后的用户数据与已确认写入一致。');
+  }
+  set('method','每条输出轨迹都从新集群独立运行两次。读异常需要同时满足已确认值不符与线性一致性校验失败。'+
+    (hasReduction?'缩减后保留原第 '+reduced.steps.join('、')+' 步。逐一删除任一步都无法在有效场景下重现同一异常。未证明这是全局最短序列。':''));
+  set('source',run.case);
+  set('command','cargo run --release -p lsm-raft-sim --bin raft-replay -- run '+run.tag+'.raft');
+}
+function graph(f){
+  const points=f.nodes.length===3?[[66,161],[220,161],[143,44]]:[[143,36],[249,98],[208,180],[78,180],[37,98]];
+  let svg='';
+  f.nodes.forEach((n,i)=>{
+    const [x,y]=points[i];
+    f.nodes.slice(i+1).forEach((m,k)=>{
+      const [a,b]=points[i+k+1];
+      const off=n.role==='Offline'||m.role==='Offline', cut=f.split===n.id||f.split===m.id;
+      const color=off?'#bbc7ca':cut?'#d87556':'#60af9d';
+      svg+='<line x1="'+x+'" y1="'+y+'" x2="'+a+'" y2="'+b+'" stroke="'+color+'" stroke-width="2"'+(off||cut?' stroke-dasharray="5 5"':'')+'/>';
+      if(cut&&!off)svg+='<circle cx="'+(x+a)/2+'" cy="'+(y+b)/2+'" r="8" fill="#fff4f0"/><path d="M-4 -4L4 4M4 -4L-4 4" transform="translate('+(x+a)/2+' '+(y+b)/2+')" stroke="#bd4931" stroke-width="2"/>';
+    });
+  });
+  f.nodes.forEach((n,i)=>{
+    const [x,y]=points[i];
+    const off=n.role==='Offline', cut=n.id===f.split, leader=n.role==='Leader';
+    const fill=off?'#e4eaea':cut?'#ffefe6':leader?'#006f63':'#e2f5f0';
+    const stroke=off?'#94a3a7':cut?'#bc442c':'#007665';
+    const color=leader&&!cut?'white':stroke;
+    svg+='<g transform="translate('+x+' '+y+')" text-anchor="middle"><circle r="27" fill="white" stroke="'+stroke+'" stroke-opacity=".24"/><circle r="22" fill="'+fill+'" stroke="'+stroke+'" stroke-width="1.5"/><text y="5" font-family="Consolas,monospace" font-size="15" font-weight="700" fill="'+color+'">N'+n.id+'</text><text y="42" font-size="12" font-weight="600" fill="'+stroke+'" stroke="#fbfdfd" stroke-width="5" paint-order="stroke">'+(cut&&!off?'已隔离':labels[n.role])+'</text></g>';
+  });
+  $('graph').innerHTML=svg;
+  const msg=f.split?'N'+f.split+' 与其余节点隔离':f.nodes.some(n=>n.role==='Offline')?'部分节点离线':'所有节点网络连通';
+  set('maptext',msg);
+  $('maptext').classList.toggle('cut',!!f.split);
+  $('graph').setAttribute('aria-label',msg);
+}
+function state(f){
+  const key=$('key').value;
+  const rows=$('rows');
+  rows.replaceChildren();
+  const live=f.nodes.filter(n=>n.role!=='Offline');
+  const applied=Math.max(...live.map(n=>n.applied));
+  for(const n of f.nodes){
+    const row=document.createElement('tr');
+    const off=n.role==='Offline';
+    row.className=off?'off':n.applied<applied?'behind':'';
+    const name=document.createElement('td');
+    const role=document.createElement('small');
+    name.textContent='N'+n.id;
+    role.textContent=labels[n.role];
+    name.append(role);
+    if(n.role==='Leader')name.className='leader';
+    row.append(name);
+    for(const v of [n.term,n.last,n.committed,n.applied,n.snapshot,Object.keys(n.rows).length]){
+      const td=document.createElement('td');td.textContent=off?'—':v;row.append(td);
+    }
+    const val=document.createElement('td');
+    val.textContent=off||!key?'—':Object.hasOwn(n.rows,key)?n.rows[key]:'∅';
+    val.className='value';row.append(val);rows.append(row);
+  }
+  $('sent').innerHTML='已送达 <b>'+f.delivered+'</b>';
+  $('dropped').innerHTML='已丢弃 <b>'+f.dropped+'</b>';
+  set('consistency',live.length+'/'+f.nodes.length+' 在线 · '+(live.every(n=>n.applied===applied)?'在线节点应用索引相同':'应用索引有差距'));
+}
+function render(next){
+  index=Math.max(0,Math.min(run.frames.length-1,next));
+  const f=run.frames[index];
+  $('slider').value=index;
+  set('position',index===0?'初始化':index>run.steps.length?'恢复核对':index+' / '+run.steps.length);
+  $('prev').disabled=index===0;
+  $('next').disabled=index===run.frames.length-1;
+  const label=index===0?'选举完成':index>run.steps.length?'副本追平':f.failed?'读异常':f.action.startsWith('probe ')?(run.local?'演示直读':'安全对照'):f.split?'网络分区':'操作完成';
+  set('flag',label);set('action',f.action);set('time','T + '+f.time+' ms');set('detail',f.detail);
+  $('event').classList.toggle('bad',f.failed);
+  const list=$('steps');
+  Array.from(list.children).forEach((btn,i)=>btn.setAttribute('aria-current',String(i===index)));
+  const active=list.children[index];
+  const top=active.getBoundingClientRect().top-list.getBoundingClientRect().top;
+  if(top<0||top+active.offsetHeight>list.clientHeight)list.scrollTop+=top-list.clientHeight/2+active.offsetHeight/2;
+  graph(f);state(f);
+  if(index===run.frames.length-1)stop();
+}
+function choose(nextShort, first=false){
+  stop();
+  const prev=run, at=index;
+  short=nextShort&&hasReduction;
+  run=runs[(short?1:0)+($('control').checked&&hasControl?2:0)];
+  $('original').setAttribute('aria-pressed',String(!short));
+  $('reduced').setAttribute('aria-pressed',String(short));
+  set('stepHint',short?'左列为原步骤号':'选择任一步');
+  $('legend').innerHTML=hasReduction?'<span class="dot"></span>保留步骤　·　红色标出读异常':'选择列表或使用左右方向键';
+  $('slider').max=run.frames.length-1;
+  set('jump',$('control').checked?'定位对照读':'定位异常');
+  const list=$('steps');list.replaceChildren();list.scrollTop=0;
+  run.frames.forEach((f,i)=>{
+    const btn=document.createElement('button'), step=run.steps[i-1];
+    const keep=hasReduction&&reduced.steps.includes(step);
+    btn.className=f.failed?'bad':step&&hasReduction&&!keep?'removed':'';
+    const num=document.createElement('span'), name=document.createElement('span'), mark=document.createElement('span');
+    num.textContent=step?String(step).padStart(2,'0'):'·';
+    name.textContent=f.action;
+    if(keep||f.failed)mark.className='tick';
+    btn.append(num,name,mark);
+    btn.onclick=()=>{stop();render(i)};
+    list.append(btn);
+  });
+  const select=$('key'), old=select.value;
+  const keys=[...new Set(run.frames.map(f=>f.key).filter(Boolean))];
+  select.replaceChildren();
+  for(const key of keys.length?keys:['']){
+    const option=document.createElement('option');
+    option.value=key;option.textContent=key||'无键';select.append(option);
+  }
+  select.disabled=!keys.length;
+  select.value=keys.includes(old)?old:witness?.key||keys[0]||'';
+  summary();
+  let pos=at===0?0:at>prev.steps.length?run.frames.length-1:run.steps.indexOf(prev.steps[at-1])+1;
+  if(first||(!pos&&at!==0))pos=Math.max(0,failure(short?reduced:original));
+  render(pos);
+}
+function stop(){clearInterval(timer);timer=null;set('play','▶ 播放')}
+function play(){
+  if(timer!==null){stop();return}
+  if(index>=run.frames.length-2)render(0);
+  set('play','Ⅱ 暂停');
+  timer=setInterval(()=>render(index+1),Number($('speed').value));
+}
+$('original').onclick=()=>choose(false);
+$('reduced').onclick=()=>choose(true);
+$('control').onchange=()=>choose(short);
+$('slider').oninput=e=>{stop();render(Number(e.target.value))};
+$('key').onchange=()=>state(run.frames[index]);
+$('prev').onclick=()=>{stop();render(index-1)};
+$('next').onclick=()=>{stop();render(index+1)};
+$('play').onclick=play;
+$('speed').onchange=()=>{if(timer!==null){stop();play()}};
+$('jump').onclick=()=>{stop();$('key').value=witness.key;render(failure(short?reduced:original))};
+$('export').onclick=()=>{
+  const blob=new Blob([run.case],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=run.tag+'.raft';
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||['SELECT','INPUT','SUMMARY'].includes(e.target.tagName))return;
+  if(e.key==='ArrowLeft')$('prev').click();
+  else if(e.key==='ArrowRight')$('next').click();
+  else if(e.code==='Space'&&e.target.tagName!=='BUTTON')play();
+  else return;
+  e.preventDefault();
+});
+choose(short,true);
+</script>
+</body>
+</html>

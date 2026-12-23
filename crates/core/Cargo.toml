@@ -1,0 +1,12 @@
+[package]
+name = "lsm-raft-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytes.workspace = true
+crc32fast.workspace = true
+thiserror.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true

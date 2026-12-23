@@ -1,0 +1,23 @@
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Use BTreeMap or a fixed-seed deterministic hasher in core" },
+    { path = "std::collections::HashSet", reason = "Use BTreeSet in core to guarantee deterministic iteration order" },
+    { path = "std::collections::hash_map::RandomState", reason = "Non-deterministic OS-seeded RandomState is forbidden in core" },
+    { path = "std::collections::hash_map::DefaultHasher", reason = "Use deterministic codec::murmur3_32 / hash_pair in core" },
+    { path = "std::time::SystemTime", reason = "Use injected Clock trait instead of OS wall clock" },
+    { path = "std::time::Instant", reason = "Use injected Clock trait instead of OS monotonic clock" },
+    { path = "std::fs::File", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::thread::JoinHandle", reason = "Core must remain Sans-I/O and single-threaded" },
+]
+
+disallowed-methods = [
+    { path = "std::fs::read", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::fs::write", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::fs::rename", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::fs::remove_file", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::fs::read_dir", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::fs::create_dir_all", reason = "Use injected FileSystem trait instead of std::fs" },
+    { path = "std::thread::spawn", reason = "Core must remain Sans-I/O with no hidden background threads" },
+    { path = "std::thread::sleep", reason = "Core must never sleep; drive timers via Clock" },
+    { path = "std::time::SystemTime::now", reason = "Use injected Clock trait instead of OS wall clock" },
+    { path = "std::time::Instant::now", reason = "Use injected Clock trait instead of OS monotonic clock" },
+]

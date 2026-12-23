@@ -1,0 +1,672 @@
+raft-chaos 1
+seed 125
+nodes 5
+profile medium step-ms 60 snapshot 30
+mode demo-local 1
+rounds 10
+op put k-06 v-125-0
+op gc
+op put k-01 v-125-2
+op put k-06 v-125-3
+op get k-06
+op get k-06
+op put k-06 v-125-16
+op put k-06 v-125-18
+op get k-06
+op crash 5 184
+-- observed --
+round 1 start=0
+event 10 1 tick 1
+event 10 2 tick 2
+event 10 3 tick 3
+event 10 4 tick 4
+event 10 5 tick 5
+event 20 6 tick 1
+event 20 7 tick 2
+event 20 8 tick 3
+event 20 9 tick 4
+event 20 10 tick 5
+event 30 11 tick 1
+event 30 12 tick 2
+event 30 13 tick 3
+event 30 14 tick 4
+event 30 15 tick 5
+event 40 16 tick 1
+event 40 17 tick 2
+event 40 18 tick 3
+event 40 19 tick 4
+event 40 20 tick 5
+event 50 21 tick 1
+event 50 22 tick 2
+event 50 23 tick 3
+event 50 24 tick 4
+event 50 25 tick 5
+event 60 26 tick 1
+issued 1 t=60 skipped no-leader
+state t=60 delivered=0 dropped=0 dup=0 blocked= N1=Follower/0/0/0/0/0 N2=Follower/0/0/0/0/0 N3=Follower/0/0/0/0/0 N4=Follower/0/0/0/0/0 N5=Follower/0/0/0/0/0
+round 2 start=60
+event 60 27 tick 2
+event 60 28 tick 3
+event 60 29 tick 4
+event 60 30 tick 5
+event 70 31 tick 1
+event 70 32 tick 2
+event 70 33 tick 3
+event 70 34 tick 4
+event 70 35 tick 5
+event 80 36 tick 1
+event 80 37 tick 2
+event 80 38 tick 3
+event 80 39 tick 4
+event 80 40 tick 5
+event 90 41 tick 1
+event 90 42 tick 2
+event 90 43 tick 3
+event 90 44 tick 4
+event 90 45 tick 5
+event 100 46 tick 1
+event 100 47 tick 2
+event 100 48 tick 3
+event 100 49 tick 4
+event 100 50 tick 5
+event 110 51 tick 1
+event 110 52 tick 2
+event 110 53 tick 3
+event 110 54 tick 4
+event 110 55 tick 5
+event 120 56 tick 1
+issued 2 t=120 gc no-leader
+state t=120 delivered=0 dropped=0 dup=0 blocked= N1=Follower/0/0/0/0/0 N2=Follower/0/0/0/0/0 N3=Follower/0/0/0/0/0 N4=Follower/0/0/0/0/0 N5=Follower/0/0/0/0/0
+round 3 start=120
+event 120 57 tick 2
+event 120 58 tick 3
+event 120 59 tick 4
+event 120 60 tick 5
+event 130 61 tick 1
+event 130 62 tick 2
+event 130 63 tick 3
+event 130 64 tick 4
+event 130 65 tick 5
+event 140 66 tick 1
+event 140 67 tick 2
+event 140 68 tick 3
+event 140 69 tick 4
+event 140 70 tick 5
+event 143 77 rpc 4>3 term=1 tag=1 crc=010b24f4
+event 144 76 rpc 4>2 term=1 tag=1 crc=37f9b407
+event 150 71 tick 1
+event 150 72 tick 2
+event 150 73 tick 3
+event 150 74 tick 4
+event 150 80 tick 5
+event 151 82 rpc 2>4 term=0 tag=2 crc=f43f704f
+event 157 81 rpc 3>4 term=0 tag=2 crc=1322d6d8
+event 158 75 rpc 4>1 term=1 tag=1 crc=6cee0512
+event 158 78 rpc 4>3 term=1 tag=1 crc=010b24f4
+event 159 86 rpc 1>5 term=1 tag=1 crc=498f9879
+event 160 83 tick 1
+event 160 84 rpc 1>2 term=1 tag=1 crc=c9526aa0
+event 160 87 tick 2
+event 160 88 tick 3
+event 160 89 tick 4
+event 160 90 tick 5
+event 160 92 rpc 4>2 term=1 tag=3 crc=e3c524c0
+event 161 91 rpc 4>1 term=1 tag=3 crc=b8d295d5
+event 162 79 rpc 4>5 term=1 tag=1 crc=b72446de
+event 163 93 rpc 4>3 term=1 tag=3 crc=d537b433
+event 166 94 rpc 4>5 term=1 tag=3 crc=6318d619
+event 169 85 rpc 1>3 term=1 tag=1 crc=ffa0fa53
+event 170 97 tick 1
+event 170 99 tick 2
+event 170 100 tick 3
+event 170 101 tick 4
+event 170 102 tick 5
+event 170 103 rpc 2>4 term=1 tag=4 crc=4da7bcf7
+event 170 104 rpc 1>4 term=1 tag=4 crc=bff0510f
+event 171 108 rpc 3>1 term=1 tag=2 crc=181adc01
+event 172 107 rpc 5>4 term=1 tag=4 crc=9564c7d1
+event 174 96 rpc 5>1 term=0 tag=2 crc=c8066a8e
+event 174 115 rpc 4>2 term=1 tag=5 crc=44ef03ff
+event 176 98 rpc 2>1 term=0 tag=2 crc=10c511a8
+event 180 109 tick 1
+issued 3 t=180 submitted N4 put k-01 v-125-2
+state t=180 delivered=21 dropped=2 dup=2 blocked= N1=Follower/1/0/0/0/0 N2=Follower/1/1/0/0/0 N3=Follower/1/0/0/0/0 N4=Leader/1/2/0/0/0 N5=Follower/1/0/0/0/0
+round 4 start=180
+event 180 110 tick 2
+event 180 111 tick 3
+event 180 112 tick 4
+event 180 113 tick 5
+event 180 119 rpc 2>4 term=1 tag=6 crc=1a132968
+event 181 95 rpc 3>4 term=0 tag=2 crc=1322d6d8
+event 182 106 rpc 3>4 term=1 tag=4 crc=aaba1a60
+event 183 122 rpc 4>2 term=1 tag=5 crc=9cd72ebd
+event 184 114 rpc 4>1 term=1 tag=5 crc=9ed5f4de
+event 185 124 rpc 4>5 term=1 tag=5 crc=6dd20a0e
+event 186 105 rpc 5>4 term=0 tag=2 crc=2cfc0b69
+event 187 116 rpc 4>3 term=1 tag=5 crc=0d06aee0
+event 187 118 rpc 4>5 term=1 tag=5 crc=620246e3
+event 187 132 rpc 2>4 term=1 tag=6 crc=420d8040
+event 190 120 tick 1
+event 190 125 tick 2
+event 190 126 tick 3
+event 190 127 tick 4
+event 190 128 tick 5
+event 191 123 rpc 4>3 term=1 tag=5 crc=ba602280
+event 191 130 rpc 4>2 term=1 tag=5 crc=c6655067
+event 193 117 rpc 4>5 term=1 tag=5 crc=620246e3
+event 196 131 rpc 2>4 term=1 tag=6 crc=420d8040
+event 199 134 rpc 5>4 term=1 tag=6 crc=6878c115
+event 200 121 rpc 4>1 term=1 tag=5 crc=f70e3afa
+event 200 133 rpc 1>4 term=1 tag=6 crc=4d31053a
+event 200 137 tick 1
+event 200 138 tick 2
+event 200 139 tick 3
+event 200 140 tick 4
+event 200 141 tick 5
+event 201 129 rpc 4>2 term=1 tag=5 crc=c6655067
+event 202 136 rpc 5>4 term=1 tag=6 crc=3066683d
+event 202 153 rpc 4>3 term=1 tag=7 crc=219fb69f
+event 203 158 rpc 4>5 term=1 tag=5 crc=474fc0fd
+event 204 152 rpc 4>2 term=1 tag=7 crc=176d266c
+event 205 157 rpc 4>5 term=1 tag=5 crc=474fc0fd
+event 206 160 rpc 2>4 term=1 tag=6 crc=420d8040
+event 207 151 rpc 4>1 term=1 tag=7 crc=4c7a9779
+event 209 135 rpc 3>4 term=1 tag=6 crc=9e223099
+event 209 143 rpc 2>4 term=1 tag=6 crc=420d8040
+event 210 147 tick 1
+event 210 148 tick 2
+event 210 149 tick 3
+event 210 150 tick 4
+event 210 159 tick 5
+event 212 154 rpc 4>5 term=1 tag=7 crc=97b0d4b5
+event 212 156 rpc 4>3 term=1 tag=5 crc=4c6c859d
+event 213 161 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 214 142 rpc 3>4 term=1 tag=6 crc=c63c99b1
+event 214 144 rpc 5>4 term=1 tag=6 crc=3066683d
+event 214 173 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 216 162 rpc 5>4 term=1 tag=6 crc=6878c115
+event 218 166 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 219 145 rpc 1>4 term=1 tag=6 crc=152fac12
+event 220 146 rpc 4>1 term=1 tag=5 crc=d9132e1c
+event 220 155 rpc 4>2 term=1 tag=5 crc=9b4f159b
+event 220 168 tick 1
+event 220 169 tick 2
+event 220 170 tick 3
+event 220 171 tick 4
+event 220 172 tick 5
+event 223 163 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 224 174 rpc 3>4 term=1 tag=6 crc=c63c99b1
+event 225 165 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 225 176 rpc 2>4 term=1 tag=6 crc=420d8040
+event 227 167 rpc 4>3 term=1 tag=5 crc=6c32375b
+event 228 164 rpc 5>4 term=1 tag=6 crc=6878c115
+event 229 175 rpc 1>4 term=1 tag=6 crc=152fac12
+event 230 177 tick 1
+event 230 178 tick 2
+event 230 179 tick 3
+event 230 180 tick 4
+event 230 181 tick 5
+event 233 182 rpc 3>4 term=1 tag=6 crc=c63c99b1
+event 237 193 rpc 4>5 term=1 tag=5 crc=474fc0fd
+event 240 183 tick 1
+issued 4 t=240 submitted N4 put k-06 v-125-3
+state t=240 delivered=68 dropped=4 dup=7 blocked= N1=Follower/1/2/2/2/0 N2=Follower/1/2/2/2/0 N3=Follower/1/2/2/2/0 N4=Leader/1/3/2/2/0 N5=Follower/1/2/2/2/0
+round 5 start=240
+event 240 184 tick 2
+event 240 185 tick 3
+event 240 186 tick 4
+event 240 189 rpc 4>5 term=1 tag=7 crc=97b0d4b5
+event 240 194 tick 5
+event 243 190 rpc 4>1 term=1 tag=5 crc=a4846b0e
+event 243 198 rpc 4>2 term=1 tag=5 crc=d529fa19
+event 244 188 rpc 4>3 term=1 tag=7 crc=219fb69f
+event 246 187 rpc 4>1 term=1 tag=7 crc=4c7a9779
+event 246 210 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 247 197 rpc 4>1 term=1 tag=5 crc=d720ecdd
+event 249 192 rpc 4>3 term=1 tag=5 crc=38d93dd7
+event 250 196 tick 1
+event 250 202 tick 2
+event 250 203 tick 3
+event 250 204 tick 4
+event 250 206 tick 5
+event 250 208 rpc 2>4 term=1 tag=6 crc=c328e567
+event 251 213 rpc 3>4 term=1 tag=6 crc=c63c99b1
+event 252 191 rpc 4>2 term=1 tag=5 crc=9b4f159b
+event 252 199 rpc 4>3 term=1 tag=5 crc=6201f59a
+event 252 200 rpc 4>5 term=1 tag=5 crc=6613d812
+event 252 201 rpc 4>5 term=1 tag=5 crc=6613d812
+event 252 211 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 253 195 rpc 5>4 term=1 tag=6 crc=6878c115
+event 253 209 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 253 212 rpc 1>4 term=1 tag=6 crc=940ac935
+event 254 220 rpc 2>4 term=1 tag=6 crc=420d8040
+event 255 224 rpc 4>5 term=1 tag=5 crc=6613d812
+event 260 214 tick 1
+event 260 215 tick 2
+event 260 216 tick 3
+event 260 217 tick 4
+event 260 218 tick 5
+event 261 221 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 263 205 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 263 225 rpc 5>4 term=1 tag=6 crc=e95da432
+event 263 237 rpc 4>3 term=1 tag=5 crc=8106c2e5
+event 267 207 rpc 1>4 term=1 tag=6 crc=152fac12
+event 269 223 rpc 5>4 term=1 tag=6 crc=e95da432
+event 270 226 tick 1
+event 270 227 tick 2
+event 270 228 tick 3
+event 270 229 tick 4
+event 270 240 tick 5
+event 271 241 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 272 230 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 274 219 rpc 4>3 term=1 tag=5 crc=6201f59a
+event 275 222 rpc 5>4 term=1 tag=6 crc=e95da432
+event 275 232 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 279 231 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 279 247 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 280 242 tick 1
+event 280 243 tick 2
+event 280 244 tick 3
+event 280 245 tick 4
+event 280 246 tick 5
+event 281 233 rpc 4>5 term=1 tag=7 crc=39d84524
+event 282 234 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 282 238 rpc 4>3 term=1 tag=5 crc=8106c2e5
+event 283 236 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 283 239 rpc 4>5 term=1 tag=5 crc=8514ef6d
+event 284 235 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 284 250 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 285 258 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 286 261 rpc 1>4 term=1 tag=6 crc=940ac935
+event 287 248 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 289 257 rpc 1>4 term=1 tag=6 crc=940ac935
+event 290 251 tick 1
+event 290 252 tick 2
+event 290 253 tick 3
+event 290 254 tick 4
+event 290 255 tick 5
+event 293 271 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 293 272 rpc 4>3 term=1 tag=5 crc=a2c98ca5
+event 295 249 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 295 269 rpc 4>5 term=1 tag=7 crc=39d84524
+event 295 270 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 297 256 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 297 260 rpc 5>4 term=1 tag=6 crc=e95da432
+event 300 262 tick 1
+issued 5 t=300 demo-local N1 applied=3 key=k-06 observed=Some(b"v-125-3")
+state t=300 delivered=119 dropped=4 dup=11 blocked= N1=Follower/1/3/3/3/0 N2=Follower/1/3/3/3/0 N3=Follower/1/3/3/3/0 N4=Leader/1/3/3/3/0 N5=Follower/1/3/3/3/0
+round 6 start=300
+event 300 263 tick 2
+event 300 264 tick 3
+event 300 265 tick 4
+event 300 274 tick 5
+event 302 259 rpc 2>4 term=1 tag=6 crc=c328e567
+event 302 268 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 303 277 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 304 279 rpc 1>4 term=1 tag=6 crc=940ac935
+event 304 285 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 305 266 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 310 280 tick 1
+event 310 281 tick 2
+event 310 282 tick 3
+event 310 283 tick 4
+event 310 284 tick 5
+event 312 267 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 313 273 rpc 4>5 term=1 tag=5 crc=dd5f718f
+event 315 278 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 316 275 rpc 2>4 term=1 tag=6 crc=c328e567
+event 317 276 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 320 286 tick 1
+event 320 287 tick 2
+event 320 288 tick 3
+event 320 289 tick 4
+event 320 290 tick 5
+event 325 291 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 325 297 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 327 292 rpc 5>4 term=1 tag=6 crc=e95da432
+event 327 302 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 329 299 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 330 293 tick 1
+event 330 294 tick 2
+event 330 295 tick 3
+event 330 296 tick 4
+event 330 305 tick 5
+event 330 306 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 335 300 rpc 4>5 term=1 tag=7 crc=39d84524
+event 337 308 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 340 301 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 340 307 rpc 2>4 term=1 tag=6 crc=c328e567
+event 340 310 tick 1
+event 340 311 tick 2
+event 340 312 tick 3
+event 340 313 tick 4
+event 340 314 tick 5
+event 341 304 rpc 4>5 term=1 tag=5 crc=dd5f718f
+event 343 303 rpc 4>3 term=1 tag=5 crc=a2c98ca5
+event 343 309 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 344 298 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 348 315 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 350 317 tick 1
+event 350 318 tick 2
+event 350 319 tick 3
+event 350 320 tick 4
+event 350 321 tick 5
+event 350 322 rpc 5>4 term=1 tag=6 crc=e95da432
+event 355 333 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 360 325 tick 1
+issued 6 t=360 demo-local N1 applied=3 key=k-06 observed=Some(b"v-125-3")
+state t=360 delivered=147 dropped=5 dup=12 blocked= N1=Follower/1/3/3/3/0 N2=Follower/1/3/3/3/0 N3=Follower/1/3/3/3/0 N4=Leader/1/3/3/3/0 N5=Follower/1/3/3/3/0
+round 7 start=360
+event 360 326 tick 2
+event 360 327 tick 3
+event 360 328 tick 4
+event 360 337 tick 5
+event 361 323 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 364 316 rpc 1>4 term=1 tag=6 crc=940ac935
+event 365 335 rpc 4>3 term=1 tag=5 crc=a2c98ca5
+event 366 332 rpc 4>5 term=1 tag=7 crc=39d84524
+event 366 336 rpc 4>5 term=1 tag=5 crc=dd5f718f
+event 367 324 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 367 329 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 368 331 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 368 338 rpc 1>4 term=1 tag=6 crc=940ac935
+event 370 339 tick 1
+event 370 340 tick 2
+event 370 341 tick 3
+event 370 342 tick 4
+event 370 343 tick 5
+event 371 334 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 371 344 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 371 345 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 373 330 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 376 355 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 377 346 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 380 349 tick 1
+event 380 350 tick 2
+event 380 351 tick 3
+event 380 352 tick 4
+event 380 353 tick 5
+event 381 347 rpc 5>4 term=1 tag=6 crc=e95da432
+event 382 354 rpc 2>4 term=1 tag=6 crc=c328e567
+event 386 348 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 386 365 rpc 4>3 term=1 tag=5 crc=a2c98ca5
+event 387 366 rpc 4>5 term=1 tag=5 crc=dd5f718f
+event 390 356 tick 1
+event 390 357 tick 2
+event 390 358 tick 3
+event 390 359 tick 4
+event 390 367 tick 5
+event 392 363 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 394 360 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 395 369 rpc 5>4 term=1 tag=6 crc=e95da432
+event 396 364 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 399 361 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 400 370 tick 1
+event 400 371 tick 2
+event 400 372 tick 3
+event 400 373 tick 4
+event 400 374 tick 5
+event 403 362 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 404 368 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 410 376 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 410 380 tick 1
+event 410 381 tick 2
+event 410 382 tick 3
+event 410 383 tick 4
+event 410 384 tick 5
+event 411 378 rpc 2>4 term=1 tag=6 crc=c328e567
+event 411 385 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 412 394 rpc 4>1 term=1 tag=5 crc=3e94da7c
+event 415 375 rpc 1>4 term=1 tag=6 crc=940ac935
+event 417 395 rpc 4>2 term=1 tag=5 crc=015fa4e9
+event 418 377 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 419 379 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 420 386 tick 1
+issued 7 t=420 submitted N4 put k-06 v-125-16
+state t=420 delivered=182 dropped=7 dup=15 blocked= N1=Follower/1/3/3/3/0 N2=Follower/1/3/3/3/0 N3=Follower/1/3/3/3/0 N4=Leader/1/4/3/3/0 N5=Follower/1/3/3/3/0
+round 8 start=420
+event 420 387 tick 2
+event 420 388 tick 3
+event 420 389 tick 4
+event 420 398 tick 5
+event 422 396 rpc 4>3 term=1 tag=5 crc=a2c98ca5
+event 423 397 rpc 4>5 term=1 tag=5 crc=dd5f718f
+event 425 393 rpc 4>5 term=1 tag=7 crc=39d84524
+event 425 402 rpc 4>1 term=1 tag=5 crc=65e29e69
+event 426 406 rpc 4>5 term=1 tag=5 crc=6e88727c
+event 430 392 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 430 401 tick 1
+event 430 407 tick 2
+event 430 408 tick 3
+event 430 409 tick 4
+event 430 410 tick 5
+event 431 404 rpc 4>2 term=1 tag=5 crc=f9e991d6
+event 432 411 rpc 3>4 term=1 tag=6 crc=4719fc96
+event 433 390 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 433 391 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 433 416 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 434 400 rpc 2>4 term=1 tag=6 crc=c328e567
+event 434 414 rpc 1>4 term=1 tag=6 crc=a512fe42
+event 435 399 rpc 1>4 term=1 tag=6 crc=940ac935
+event 435 424 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 436 412 rpc 5>4 term=1 tag=6 crc=e95da432
+event 438 403 rpc 4>1 term=1 tag=5 crc=65e29e69
+event 438 413 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 438 423 rpc 4>3 term=1 tag=5 crc=8def6b43
+event 440 417 tick 1
+event 440 418 tick 2
+event 440 419 tick 3
+event 440 420 tick 4
+event 440 421 tick 5
+event 441 405 rpc 4>3 term=1 tag=5 crc=8def6b43
+event 443 441 rpc 4>5 term=1 tag=5 crc=6e88727c
+event 445 435 rpc 4>2 term=1 tag=7 crc=b905b7fd
+event 446 428 rpc 1>4 term=1 tag=6 crc=a512fe42
+event 447 443 rpc 3>4 term=1 tag=6 crc=7601cbe1
+event 448 429 rpc 3>4 term=1 tag=6 crc=7601cbe1
+event 448 436 rpc 4>3 term=1 tag=7 crc=8ff7270e
+event 448 438 rpc 4>1 term=1 tag=5 crc=3a9d292f
+event 449 439 rpc 4>2 term=1 tag=5 crc=f9e991d6
+event 450 415 rpc 5>4 term=1 tag=6 crc=d8459345
+event 450 427 rpc 4>5 term=1 tag=5 crc=6e88727c
+event 450 430 tick 1
+event 450 431 tick 2
+event 450 432 tick 3
+event 450 433 tick 4
+event 450 442 tick 5
+event 452 447 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 453 426 rpc 4>2 term=1 tag=5 crc=f9e991d6
+event 453 444 rpc 3>4 term=1 tag=6 crc=7601cbe1
+event 454 422 rpc 2>4 term=1 tag=6 crc=f230d210
+event 454 425 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 457 448 rpc 2>4 term=1 tag=6 crc=f230d210
+event 458 440 rpc 4>3 term=1 tag=5 crc=8def6b43
+event 459 437 rpc 4>5 term=1 tag=7 crc=39d84524
+event 460 450 tick 1
+event 460 451 tick 2
+event 460 452 tick 3
+event 460 453 tick 4
+event 460 454 tick 5
+event 461 455 rpc 2>4 term=1 tag=6 crc=f230d210
+event 462 456 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 463 434 rpc 4>1 term=1 tag=7 crc=e21206e8
+event 463 445 rpc 5>4 term=1 tag=6 crc=d8459345
+event 464 446 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 468 449 rpc 5>4 term=1 tag=6 crc=d8459345
+event 470 457 tick 1
+event 470 458 tick 2
+event 470 459 tick 3
+event 470 460 tick 4
+event 470 461 tick 5
+event 474 475 rpc 4>3 term=1 tag=5 crc=d2589679
+event 477 473 rpc 4>1 term=1 tag=5 crc=4e05c0a0
+event 479 470 rpc 4>3 term=1 tag=7 crc=720edf7b
+event 480 463 tick 1
+issued 8 t=480 submitted N4 put k-06 v-125-18
+state t=480 delivered=229 dropped=9 dup=20 blocked= N1=Follower/1/4/4/4/0 N2=Follower/1/4/3/3/0 N3=Follower/1/4/4/4/0 N4=Leader/1/5/4/4/0 N5=Follower/1/4/3/3/0
+round 9 start=480
+event 480 464 tick 2
+event 480 465 tick 3
+event 480 466 tick 4
+event 480 472 rpc 4>5 term=1 tag=7 crc=c421bd51
+event 480 478 tick 5
+event 482 462 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 482 468 rpc 4>2 term=1 tag=7 crc=44fc4f88
+event 484 481 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 485 476 rpc 4>3 term=1 tag=5 crc=d2589679
+event 488 467 rpc 4>1 term=1 tag=7 crc=1febfe9d
+event 490 482 tick 1
+event 490 483 rpc 4>1 term=1 tag=5 crc=03346163
+event 490 488 tick 2
+event 490 489 tick 3
+event 490 490 tick 4
+event 490 491 tick 5
+event 491 487 rpc 4>5 term=1 tag=5 crc=085e8d76
+event 492 474 rpc 4>2 term=1 tag=5 crc=71cebe35
+event 493 477 rpc 4>5 term=1 tag=5 crc=adce6b53
+event 493 493 rpc 3>4 term=1 tag=6 crc=7601cbe1
+event 494 469 rpc 4>2 term=1 tag=7 crc=44fc4f88
+event 494 471 rpc 4>5 term=1 tag=7 crc=c421bd51
+event 497 494 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 498 479 rpc 3>4 term=1 tag=6 crc=7601cbe1
+event 498 484 rpc 4>2 term=1 tag=5 crc=9f3f6edc
+event 499 480 rpc 1>4 term=1 tag=6 crc=a512fe42
+event 499 486 rpc 4>5 term=1 tag=5 crc=085e8d76
+event 499 504 rpc 4>3 term=1 tag=5 crc=eb399449
+event 500 485 rpc 4>3 term=1 tag=5 crc=eb399449
+event 500 495 tick 1
+event 500 497 tick 2
+event 500 498 tick 3
+event 500 499 tick 4
+event 500 500 tick 5
+event 503 503 rpc 5>4 term=1 tag=6 crc=d8459345
+event 504 492 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 504 512 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 506 496 rpc 1>4 term=1 tag=6 crc=24379b65
+event 507 501 rpc 5>4 term=1 tag=6 crc=5960f662
+event 508 518 rpc 4>1 term=1 tag=7 crc=1febfe9d
+event 509 502 rpc 2>4 term=1 tag=6 crc=f230d210
+event 509 505 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 510 513 tick 1
+event 510 514 tick 2
+event 510 515 tick 3
+event 510 516 tick 4
+event 510 526 rpc 4>3 term=1 tag=5 crc=eb399449
+event 510 528 tick 5
+event 511 525 rpc 4>2 term=1 tag=5 crc=9f3f6edc
+event 512 506 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 514 510 rpc 5>4 term=1 tag=6 crc=5960f662
+event 515 511 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 516 517 rpc 4>1 term=1 tag=7 crc=1febfe9d
+event 516 529 rpc 4>5 term=1 tag=5 crc=085e8d76
+event 517 522 rpc 4>5 term=1 tag=7 crc=c421bd51
+event 520 532 tick 1
+event 520 533 tick 2
+event 520 534 tick 3
+event 520 535 tick 4
+event 520 537 tick 5
+event 520 539 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 521 507 rpc 4>3 term=1 tag=5 crc=eb399449
+event 521 509 rpc 4>1 term=1 tag=5 crc=03346163
+event 521 519 rpc 4>2 term=1 tag=7 crc=44fc4f88
+event 521 520 rpc 4>2 term=1 tag=7 crc=44fc4f88
+event 522 508 rpc 2>4 term=1 tag=6 crc=7315b737
+event 522 521 rpc 4>3 term=1 tag=7 crc=720edf7b
+event 522 530 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 523 523 rpc 4>1 term=1 tag=5 crc=03346163
+event 523 548 rpc 1>4 term=1 tag=6 crc=24379b65
+event 524 524 rpc 4>1 term=1 tag=5 crc=03346163
+event 524 527 rpc 4>5 term=1 tag=5 crc=085e8d76
+event 528 536 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 530 542 tick 1
+event 530 543 tick 2
+event 530 544 tick 3
+event 530 545 tick 4
+event 530 546 tick 5
+event 531 531 rpc 4>2 term=1 tag=5 crc=5f660546
+event 531 541 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 531 553 rpc 1>4 term=1 tag=6 crc=24379b65
+event 532 540 rpc 5>4 term=1 tag=6 crc=5960f662
+event 533 538 rpc 2>4 term=1 tag=6 crc=7315b737
+event 533 551 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 534 547 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 534 554 rpc 1>4 term=1 tag=6 crc=24379b65
+event 536 550 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 536 561 rpc 4>2 term=1 tag=7 crc=ea94de19
+event 538 549 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 539 560 rpc 4>1 term=1 tag=7 crc=b1836f0c
+event 540 552 rpc 3>4 term=1 tag=8 crc=e6a8a838
+issued 9 t=540 demo-local N1 applied=4 key=k-06 observed=Some(b"v-125-16")
+state t=540 delivered=291 dropped=10 dup=24 blocked= N1=Follower/1/5/4/4/0 N2=Follower/1/5/5/5/0 N3=Follower/1/5/4/4/0 N4=Leader/1/5/5/5/0 N5=Follower/1/5/4/4/0
+round 10 start=540
+event 540 556 tick 1
+event 540 557 tick 2
+event 540 558 tick 3
+event 540 559 tick 4
+event 540 568 tick 5
+event 541 562 rpc 4>3 term=1 tag=7 crc=dc664eea
+event 542 569 rpc 2>4 term=1 tag=6 crc=7315b737
+event 544 577 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 545 555 rpc 5>4 term=1 tag=6 crc=5960f662
+event 546 565 rpc 4>2 term=1 tag=5 crc=ebde0f47
+event 547 564 rpc 4>1 term=1 tag=5 crc=d41571d2
+event 549 570 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 550 572 tick 1
+event 550 573 tick 2
+event 550 574 tick 3
+event 550 575 tick 4
+event 550 576 tick 5
+event 550 578 rpc 2>4 term=1 tag=6 crc=7315b737
+event 550 579 rpc 2>4 term=1 tag=6 crc=7315b737
+event 551 563 rpc 4>5 term=1 tag=7 crc=6a492cc0
+event 551 566 rpc 4>3 term=1 tag=5 crc=4848270b
+event 552 567 rpc 4>5 term=1 tag=5 crc=37deda21
+event 554 580 rpc 1>4 term=1 tag=6 crc=24379b65
+event 556 586 rpc 5>4 term=1 tag=8 crc=5087ca12
+event 557 588 rpc 5>4 term=1 tag=6 crc=5960f662
+event 560 581 tick 1
+event 560 582 tick 2
+event 560 583 tick 3
+event 560 584 tick 4
+event 560 585 tick 5
+event 562 571 rpc 1>4 term=1 tag=8 crc=8b4d89de
+event 562 597 rpc 4>1 term=1 tag=5 crc=d41571d2
+event 564 595 rpc 4>3 term=1 tag=7 crc=dc664eea
+event 564 598 rpc 4>3 term=1 tag=5 crc=4848270b
+event 568 587 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 570 589 tick 1
+event 570 590 tick 2
+event 570 591 tick 3
+event 570 592 tick 4
+event 570 600 tick 5
+event 573 599 rpc 4>5 term=1 tag=5 crc=37deda21
+event 575 601 rpc 1>4 term=1 tag=6 crc=24379b65
+event 575 602 rpc 3>4 term=1 tag=8 crc=e6a8a838
+event 578 594 rpc 4>2 term=1 tag=7 crc=ea94de19
+event 579 596 rpc 4>5 term=1 tag=7 crc=6a492cc0
+event 580 593 rpc 4>1 term=1 tag=7 crc=b1836f0c
+event 580 604 tick 1
+event 580 605 tick 2
+event 580 606 tick 3
+event 580 607 tick 4
+event 580 608 tick 5
+event 584 603 rpc 3>4 term=1 tag=6 crc=f724aec6
+event 587 609 rpc 2>4 term=1 tag=8 crc=d05a38cb
+event 590 612 tick 1
+event 590 613 tick 2
+event 590 614 tick 3
+event 590 615 tick 4
+event 590 616 tick 5
+event 596 622 rpc 4>2 term=1 tag=7 crc=ea94de19
+event 599 621 rpc 4>1 term=1 tag=7 crc=b1836f0c
+event 600 617 tick 1
+issued 10 t=600 crash N5 duration=184 already-down=false
+state t=600 delivered=321 dropped=13 dup=25 blocked= N1=Follower/1/5/5/5/0 N2=Follower/1/5/5/5/0 N3=Follower/1/5/5/5/0 N4=Leader/1/5/5/5/0 N5=down
+client 180 199 b"k-01" Put(b"v-125-2") Ok(None)
+client 240 253 b"k-06" Put(b"v-125-3") Ok(None)
+client 300 300 b"k-06" Get Ok(Some(b"v-125-3"))
+client 360 360 b"k-06" Get Ok(Some(b"v-125-3"))
+client 420 447 b"k-06" Put(b"v-125-16") Ok(None)
+client 480 506 b"k-06" Put(b"v-125-18") Ok(None)
+client 540 540 b"k-06" Get Ok(Some(b"v-125-16"))
+end t=600 FAIL linearizability b"k-06" Put(b"v-125-3")=Ok(None) Get=Ok(Some(b"v-125-3")) Get=Ok(Some(b"v-125-3")) Put(b"v-125-16")=Ok(None) Put(b"v-125-18")=Ok(None) Get=Ok(Some(b"v-125-16")) | Linearizability violated: no valid linearization for 6 ops (6 steps) on key "k-06"

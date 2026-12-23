@@ -1,0 +1,11 @@
+[package]
+name = "lsm-raft-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lsm-raft-core.workspace = true
+bytes.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true

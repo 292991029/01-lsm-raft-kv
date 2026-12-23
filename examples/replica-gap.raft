@@ -1,0 +1,21 @@
+# 演示用例。probe 故意绕过 ReadIndex，直接读取隔离副本。
+raft-case 1
+seed 303
+nodes 3
+mode local-demo
+put stock 8
+put route east
+crash 2
+wait 180
+restart 2
+wait 400
+get route
+isolate 1
+wait 120
+put stock 2
+put note paper
+probe 1 stock
+heal
+wait 300
+get stock
+delete note
