@@ -10,6 +10,7 @@ const REC_ADD_L0: u8 = 0x10;
 const REC_COMPACTION: u8 = 0x11;
 const REC_NEW_MEMTABLE: u8 = 0x12;
 const REC_INSTALL_SNAPSHOT: u8 = 0x13;
+const REC_UPDATE_META: u8 = 0x14;
 
 /// Atomic version-edit records stored in `MANIFEST-{seq:06}` (`docs/spec.md` §4.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,16 @@ pub enum ManifestRecord {
         gc_floor: u64,
         levels: Vec<Vec<u64>>,
         new_wal_id: u64,
+        max_ts: u64,
+        max_seen_sst_id: u64,
+        max_seen_wal_id: u64,
+    },
+    UpdateMeta {
+        applied_index: u64,
+        applied_term: u64,
+        max_ts: u64,
+        gc_floor: u64,
+        min_wal_id: u64,
     },
 }
 
@@ -79,6 +90,9 @@ impl ManifestRecord {
                 gc_floor,
                 levels,
                 new_wal_id,
+                max_ts,
+                max_seen_sst_id,
+                max_seen_wal_id,
             } => {
                 buf.extend_from_slice(&snapshot_index.to_le_bytes());
                 buf.extend_from_slice(&snapshot_term.to_le_bytes());
@@ -88,7 +102,24 @@ impl ManifestRecord {
                     write_u64_vec(&mut buf, level);
                 }
                 buf.extend_from_slice(&new_wal_id.to_le_bytes());
+                buf.extend_from_slice(&max_ts.to_le_bytes());
+                buf.extend_from_slice(&max_seen_sst_id.to_le_bytes());
+                buf.extend_from_slice(&max_seen_wal_id.to_le_bytes());
                 REC_INSTALL_SNAPSHOT
+            }
+            Self::UpdateMeta {
+                applied_index,
+                applied_term,
+                max_ts,
+                gc_floor,
+                min_wal_id,
+            } => {
+                buf.extend_from_slice(&applied_index.to_le_bytes());
+                buf.extend_from_slice(&applied_term.to_le_bytes());
+                buf.extend_from_slice(&max_ts.to_le_bytes());
+                buf.extend_from_slice(&gc_floor.to_le_bytes());
+                buf.extend_from_slice(&min_wal_id.to_le_bytes());
+                REC_UPDATE_META
             }
         };
         encode_frame(rec_type, &buf)
@@ -132,17 +163,43 @@ impl ManifestRecord {
                 let snapshot_term = read_u64_le(payload, &mut cursor)?;
                 let gc_floor = read_u64_le(payload, &mut cursor)?;
                 let level_count = read_u32_le(payload, &mut cursor)? as usize;
-                let mut levels = Vec::with_capacity(level_count);
+                let mut levels = Vec::with_capacity(level_count.min(64));
                 for _ in 0..level_count {
                     levels.push(read_u64_vec(payload, &mut cursor)?);
                 }
                 let new_wal_id = read_u64_le(payload, &mut cursor)?;
+                // Backward compatibility: older InstallSnapshot frames omit the trailing 24 bytes.
+                let (max_ts, max_seen_sst_id, max_seen_wal_id) = if cursor == payload.len() {
+                    (0, 0, new_wal_id)
+                } else {
+                    let max_ts = read_u64_le(payload, &mut cursor)?;
+                    let max_seen_sst_id = read_u64_le(payload, &mut cursor)?;
+                    let max_seen_wal_id = read_u64_le(payload, &mut cursor)?;
+                    (max_ts, max_seen_sst_id, max_seen_wal_id)
+                };
                 Self::InstallSnapshot {
                     snapshot_index,
                     snapshot_term,
                     gc_floor,
                     levels,
                     new_wal_id,
+                    max_ts,
+                    max_seen_sst_id,
+                    max_seen_wal_id,
+                }
+            }
+            REC_UPDATE_META => {
+                let applied_index = read_u64_le(payload, &mut cursor)?;
+                let applied_term = read_u64_le(payload, &mut cursor)?;
+                let max_ts = read_u64_le(payload, &mut cursor)?;
+                let gc_floor = read_u64_le(payload, &mut cursor)?;
+                let min_wal_id = read_u64_le(payload, &mut cursor)?;
+                Self::UpdateMeta {
+                    applied_index,
+                    applied_term,
+                    max_ts,
+                    gc_floor,
+                    min_wal_id,
                 }
             }
             other => {
@@ -264,6 +321,9 @@ impl ManifestState {
                 gc_floor,
                 levels,
                 new_wal_id,
+                max_ts,
+                max_seen_sst_id,
+                max_seen_wal_id,
             } => {
                 self.l0_sst_ids = levels.first().cloned().unwrap_or_default();
                 for &id in &self.l0_sst_ids {
@@ -276,10 +336,32 @@ impl ManifestState {
                     }
                 }
                 self.min_wal_id = *new_wal_id;
-                self.max_seen_wal_id = self.max_seen_wal_id.max(*new_wal_id);
+                self.max_seen_wal_id = self
+                    .max_seen_wal_id
+                    .max(*new_wal_id)
+                    .max(*max_seen_wal_id);
+                self.max_seen_sst_id = self.max_seen_sst_id.max(*max_seen_sst_id);
+                self.max_ts = self.max_ts.max(*max_ts);
                 self.applied_index = *snapshot_index;
                 self.applied_term = *snapshot_term;
                 self.gc_floor = *gc_floor;
+            }
+            ManifestRecord::UpdateMeta {
+                applied_index,
+                applied_term,
+                max_ts,
+                gc_floor,
+                min_wal_id,
+            } => {
+                if *applied_index > self.applied_index
+                    || (*applied_index == self.applied_index && *applied_term > self.applied_term)
+                {
+                    self.applied_index = *applied_index;
+                    self.applied_term = *applied_term;
+                }
+                self.max_ts = self.max_ts.max(*max_ts);
+                self.gc_floor = self.gc_floor.max(*gc_floor);
+                self.min_wal_id = self.min_wal_id.max(*min_wal_id);
             }
         }
         Ok(())
@@ -303,6 +385,9 @@ impl ManifestState {
             gc_floor: self.gc_floor,
             levels,
             new_wal_id: self.min_wal_id,
+            max_ts: self.max_ts,
+            max_seen_sst_id: self.max_seen_sst_id,
+            max_seen_wal_id: self.max_seen_wal_id,
         }
     }
 }
@@ -319,6 +404,9 @@ pub fn parse_manifest_seq(name: &str) -> Option<u64> {
 pub struct ManifestLog<F: FileSystem> {
     seq: u64,
     file: F::Writable,
+    state: ManifestState,
+    written_bytes: u64,
+    poisoned: bool,
 }
 
 impl<F: FileSystem> ManifestLog<F> {
@@ -330,13 +418,29 @@ impl<F: FileSystem> ManifestLog<F> {
         mode: RecoveryMode,
     ) -> Result<(Self, ManifestState, bool)> {
         let entries = fs.list_dir()?;
+        let max_existing_seq = entries
+            .iter()
+            .filter_map(|n| parse_manifest_seq(n))
+            .max()
+            .unwrap_or(0);
         if !entries.iter().any(|n| n == CURRENT_FILE) {
-            let seq = 1u64;
+            let seq = max_existing_seq + 1;
             let name = manifest_filename(seq);
             let mut file = fs.create_new(&name)?;
             file.sync_data()?;
             write_current_atomic(fs, &name)?;
-            return Ok((Self { seq, file }, ManifestState::empty(level_count), true));
+            let state = ManifestState::empty(level_count);
+            return Ok((
+                Self {
+                    seq,
+                    file,
+                    state: state.clone(),
+                    written_bytes: 0,
+                    poisoned: false,
+                },
+                state,
+                true,
+            ));
         }
 
         let current_reader = fs.open_read(CURRENT_FILE)?;
@@ -362,7 +466,7 @@ impl<F: FileSystem> ManifestLog<F> {
 
         if decoded.truncated_bytes > 0 {
             // Rotate to a new MANIFEST file rather than appending onto a torn tail.
-            let new_seq = seq + 1;
+            let new_seq = max_existing_seq.max(seq) + 1;
             let new_name = manifest_filename(new_seq);
             let mut new_file = fs.create_new(&new_name)?;
             let snap_frame = state.to_snapshot_record().encode_frame()?;
@@ -375,6 +479,9 @@ impl<F: FileSystem> ManifestLog<F> {
                 Self {
                     seq: new_seq,
                     file: new_file,
+                    state: state.clone(),
+                    written_bytes: snap_frame.len() as u64,
+                    poisoned: false,
                 },
                 state,
                 false,
@@ -382,17 +489,81 @@ impl<F: FileSystem> ManifestLog<F> {
         }
 
         let file = fs.open_append(&manifest_name)?;
-        Ok((Self { seq, file }, state, false))
+        Ok((
+            Self {
+                seq,
+                file,
+                state: state.clone(),
+                written_bytes: raw.len() as u64,
+                poisoned: false,
+            },
+            state,
+            false,
+        ))
     }
 
     pub fn seq(&self) -> u64 {
         self.seq
     }
 
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    /// Rotates away from a poisoned manifest handle by writing a fresh snapshot manifest
+    /// and atomically switching `CURRENT`.
+    pub fn recover(&mut self, fs: &F) -> Result<()> {
+        let entries = fs.list_dir()?;
+        let max_existing_seq = entries
+            .iter()
+            .filter_map(|n| parse_manifest_seq(n))
+            .max()
+            .unwrap_or(self.seq);
+        let new_seq = max_existing_seq.max(self.seq) + 1;
+        let new_name = manifest_filename(new_seq);
+        let mut new_file = fs.create_new(&new_name)?;
+        let snap_frame = self.state.to_snapshot_record().encode_frame()?;
+        new_file.write_all(&snap_frame)?;
+        new_file.sync_data()?;
+        write_current_atomic(fs, &new_name)?;
+
+        self.seq = new_seq;
+        self.file = new_file;
+        self.written_bytes = snap_frame.len() as u64;
+        self.poisoned = false;
+
+        let mut removed_any = false;
+        for name in entries {
+            if parse_manifest_seq(&name).is_some_and(|s| s < new_seq) {
+                let _ = fs.remove(&name);
+                removed_any = true;
+            }
+        }
+        if removed_any {
+            fs.sync_dir()?;
+        }
+        Ok(())
+    }
+
     pub fn append(&mut self, record: &ManifestRecord) -> Result<()> {
+        if self.poisoned {
+            return Err(KvError::Io("MANIFEST handle is poisoned after prior I/O error".into()));
+        }
         let frame = record.encode_frame()?;
-        self.file.write_all(&frame)?;
-        self.file.sync_data()?;
+        let prev_len = self.written_bytes;
+        if let Err(err) = self.file.write_all(&frame) {
+            let _ = self.file.truncate(prev_len);
+            self.poisoned = true;
+            return Err(err);
+        }
+        if let Err(err) = self.file.sync_data() {
+            let _ = self.file.truncate(prev_len);
+            let _ = self.file.sync_data();
+            self.poisoned = true;
+            return Err(err);
+        }
+        self.written_bytes = self.written_bytes.saturating_add(frame.len() as u64);
+        self.state.apply(record)?;
         Ok(())
     }
 }

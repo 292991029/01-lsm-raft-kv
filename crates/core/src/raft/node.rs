@@ -49,34 +49,70 @@ struct PendingRead {
     acks: BTreeSet<NodeId>,
 }
 
+const MAX_SNAPSHOT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SNAPSHOT_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SNAPSHOT_FILES: usize = 4096;
+
 struct IncomingSnapshot {
     meta: SnapshotMeta,
     files: Vec<Vec<u8>>,
-    /// Per-file bitmap tracking which byte offsets have been received (handles out-of-order & dup chunks).
-    received: Vec<Vec<bool>>,
+    /// Per-file sorted, non-overlapping half-open byte intervals received so far.
+    received: Vec<Vec<(usize, usize)>>,
 }
 
 impl IncomingSnapshot {
-    fn new(meta: SnapshotMeta) -> Self {
+    fn try_new(meta: SnapshotMeta) -> Option<Self> {
+        if meta.files.len() > MAX_SNAPSHOT_FILES {
+            return None;
+        }
+        let mut total_bytes = 0u64;
+        for fm in &meta.files {
+            if fm.file_size > MAX_SNAPSHOT_FILE_BYTES {
+                return None;
+            }
+            total_bytes = total_bytes.checked_add(fm.file_size)?;
+            if total_bytes > MAX_SNAPSHOT_TOTAL_BYTES {
+                return None;
+            }
+        }
         let files = meta
             .files
             .iter()
             .map(|fm| vec![0u8; fm.file_size as usize])
             .collect();
-        let received = meta
-            .files
-            .iter()
-            .map(|fm| vec![false; fm.file_size as usize])
-            .collect();
-        Self {
+        let received = meta.files.iter().map(|_| Vec::new()).collect();
+        Some(Self {
             meta,
             files,
             received,
+        })
+    }
+
+    fn mark_received(ranges: &mut Vec<(usize, usize)>, start: usize, end: usize) {
+        if start >= end {
+            return;
         }
+        let pos = ranges.partition_point(|r| r.1 < start);
+        let mut merged_start = start;
+        let mut merged_end = end;
+        let mut merge_end_idx = pos;
+        while merge_end_idx < ranges.len() && ranges[merge_end_idx].0 <= merged_end {
+            merged_start = merged_start.min(ranges[merge_end_idx].0);
+            merged_end = merged_end.max(ranges[merge_end_idx].1);
+            merge_end_idx += 1;
+        }
+        ranges.splice(pos..merge_end_idx, std::iter::once((merged_start, merged_end)));
     }
 
     fn is_complete(&self) -> bool {
-        self.received.iter().all(|bm| bm.iter().all(|&b| b))
+        self.meta
+            .files
+            .iter()
+            .zip(self.received.iter())
+            .all(|(fm, ranges)| {
+                let len = fm.file_size as usize;
+                len == 0 || (ranges.len() == 1 && ranges[0] == (0, len))
+            })
     }
 }
 
@@ -235,7 +271,15 @@ impl<R: DeterministicRng> RaftNode<R> {
                 self.heartbeat_elapsed += 1;
                 if self.heartbeat_elapsed >= self.cfg.heartbeat_ticks {
                     self.heartbeat_elapsed = 0;
-                    self.broadcast_heartbeat(0);
+                    let pending_ctxs: Vec<ReadCtx> =
+                        self.pending_reads.iter().map(|pr| pr.ctx).collect();
+                    if pending_ctxs.is_empty() {
+                        self.broadcast_heartbeat(0);
+                    } else {
+                        for ctx in pending_ctxs {
+                            self.broadcast_heartbeat(ctx);
+                        }
+                    }
                     self.broadcast_append();
                 }
                 self.election_elapsed += 1;
@@ -248,6 +292,8 @@ impl<R: DeterministicRng> RaftNode<R> {
                     self.recent_active.clear();
                     if active_count < self.cfg.quorum() {
                         self.become_follower(self.current_term, 0);
+                    } else {
+                        self.heard_from_leader = true;
                     }
                 }
             }
@@ -361,6 +407,7 @@ impl<R: DeterministicRng> RaftNode<R> {
             data: Bytes::new(),
         };
         self.current_term_noop_index = noop.index;
+        self.heard_from_leader = true;
         self.log.append_leader(noop);
         self.maybe_advance_commit();
         self.broadcast_append();
@@ -389,6 +436,11 @@ impl<R: DeterministicRng> RaftNode<R> {
     }
 
     pub fn read_index(&mut self, ctx: ReadCtx) -> Result<()> {
+        if ctx == 0 {
+            return Err(KvError::InvalidArgument(
+                "read_index ctx must be non-zero".into(),
+            ));
+        }
         if self.role != Role::Leader {
             return Err(KvError::NotLeader {
                 hint: (self.leader_id != 0).then_some(self.leader_id),
@@ -564,6 +616,10 @@ impl<R: DeterministicRng> RaftNode<R> {
     }
 
     pub fn step(&mut self, msg: RaftMessage) -> Result<()> {
+        if !self.cfg.peers.contains(&msg.from) {
+            return Ok(());
+        }
+
         // Pre-Vote does NOT disrupt a healthy cluster's term or leader lease.
         if let RaftMessagePayload::PreVoteReq {
             last_log_index,
@@ -585,10 +641,15 @@ impl<R: DeterministicRng> RaftNode<R> {
         }
 
         if let RaftMessagePayload::PreVoteResp { granted } = msg.payload {
-            if self.role == Role::PreCandidate && msg.term <= self.current_term && granted {
-                self.pre_votes_granted.insert(msg.from);
-                if self.pre_votes_granted.len() >= self.cfg.quorum() {
-                    self.start_election();
+            if self.role == Role::PreCandidate {
+                if granted && msg.term <= self.current_term + 1 {
+                    self.pre_votes_granted.insert(msg.from);
+                    if self.pre_votes_granted.len() >= self.cfg.quorum() {
+                        self.start_election();
+                    }
+                } else if !granted && msg.term > self.current_term {
+                    // Peer is in a higher term; adopt it and step down to avoid livelock.
+                    self.become_follower(msg.term, 0);
                 }
             }
             return Ok(());
@@ -741,7 +802,13 @@ impl<R: DeterministicRng> RaftNode<R> {
                         self.send_append_to(msg.from);
                     }
                 } else {
-                    // Fast term-based backtracking.
+                    // Fast term-based backtracking, clamped so stale rejections never regress below match_index + 1.
+                    let floor = self
+                        .match_index
+                        .get(&msg.from)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_add(1);
                     let new_next = if conflict_term > 0 {
                         if let Some(last_of_term) = self.log.last_index_of_term(conflict_term) {
                             last_of_term + 1
@@ -750,7 +817,8 @@ impl<R: DeterministicRng> RaftNode<R> {
                         }
                     } else {
                         conflict_index.max(1)
-                    };
+                    }
+                    .max(floor);
                     self.next_index.insert(msg.from, new_next);
                     self.send_append_to(msg.from);
                 }
@@ -809,6 +877,7 @@ impl<R: DeterministicRng> RaftNode<R> {
                     if snapshot_index > prev_match {
                         self.match_index.insert(msg.from, snapshot_index);
                         self.next_index.insert(msg.from, snapshot_index + 1);
+                        self.maybe_advance_commit();
                     }
                     self.send_append_to(msg.from);
                 }
@@ -837,32 +906,99 @@ impl<R: DeterministicRng> RaftNode<R> {
 
         // Also handle chunk arriving out-of-order relative to metadata chunk.
         if let Some(meta) = chunk.meta {
+            if meta.snapshot_index != chunk.snapshot_index
+                || meta.snapshot_term != chunk.snapshot_term
+            {
+                self.outbox.push(RaftMessage {
+                    from: self.cfg.id,
+                    to: from,
+                    term: self.current_term,
+                    payload: RaftMessagePayload::InstallSnapshotResp {
+                        snapshot_index: chunk.snapshot_index,
+                        success: false,
+                    },
+                });
+                return;
+            }
             let need_init = self
                 .incoming_snapshot
                 .as_ref()
-                .is_none_or(|inc| inc.meta.snapshot_index != meta.snapshot_index);
+                .is_none_or(|inc| {
+                    inc.meta.snapshot_index != meta.snapshot_index
+                        || inc.meta.snapshot_term != meta.snapshot_term
+                });
             if need_init {
-                self.incoming_snapshot = Some(IncomingSnapshot::new(meta));
+                let Some(inc) = IncomingSnapshot::try_new(meta) else {
+                    self.outbox.push(RaftMessage {
+                        from: self.cfg.id,
+                        to: from,
+                        term: self.current_term,
+                        payload: RaftMessagePayload::InstallSnapshotResp {
+                            snapshot_index: chunk.snapshot_index,
+                            success: false,
+                        },
+                    });
+                    return;
+                };
+                self.incoming_snapshot = Some(inc);
             }
         }
 
         let Some(inc) = self.incoming_snapshot.as_mut() else {
+            // Chunk arrived before metadata (e.g. chunk 0 dropped or reordered); ask leader to retry.
+            self.outbox.push(RaftMessage {
+                from: self.cfg.id,
+                to: from,
+                term: self.current_term,
+                payload: RaftMessagePayload::InstallSnapshotResp {
+                    snapshot_index: chunk.snapshot_index,
+                    success: false,
+                },
+            });
             return;
         };
-        if inc.meta.snapshot_index != chunk.snapshot_index {
+        if inc.meta.snapshot_index != chunk.snapshot_index
+            || inc.meta.snapshot_term != chunk.snapshot_term
+        {
+            self.outbox.push(RaftMessage {
+                from: self.cfg.id,
+                to: from,
+                term: self.current_term,
+                payload: RaftMessagePayload::InstallSnapshotResp {
+                    snapshot_index: chunk.snapshot_index,
+                    success: false,
+                },
+            });
             return;
         }
 
         let f_idx = chunk.file_idx as usize;
-        if let (Some(buf), Some(bm)) = (inc.files.get_mut(f_idx), inc.received.get_mut(f_idx)) {
-            let off = chunk.offset as usize;
-            let end = off.saturating_add(chunk.data.len());
+        let off = usize::try_from(chunk.offset).ok();
+        let end = off.and_then(|o| o.checked_add(chunk.data.len()));
+        let chunk_valid = if let (Some(off), Some(end), Some(buf), Some(ranges)) =
+            (off, end, inc.files.get_mut(f_idx), inc.received.get_mut(f_idx))
+        {
             if end <= buf.len() {
                 buf[off..end].copy_from_slice(&chunk.data);
-                for b in &mut bm[off..end] {
-                    *b = true;
-                }
+                IncomingSnapshot::mark_received(ranges, off, end);
+                true
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if !chunk_valid {
+            self.outbox.push(RaftMessage {
+                from: self.cfg.id,
+                to: from,
+                term: self.current_term,
+                payload: RaftMessagePayload::InstallSnapshotResp {
+                    snapshot_index: chunk.snapshot_index,
+                    success: false,
+                },
+            });
+            return;
         }
 
         if !inc.is_complete() {
@@ -962,6 +1098,31 @@ impl<R: DeterministicRng> RaftNode<R> {
             committed_entries,
             messages,
             read_states,
+        }
+    }
+
+    /// Drains pending outbound messages without taking snapshots or read states.
+    pub fn take_messages(&mut self) -> Vec<RaftMessage> {
+        std::mem::take(&mut self.outbox)
+    }
+
+    /// Restores ready outputs that were not yet delivered because processing failed before `advance()`.
+    pub fn restore_ready(
+        &mut self,
+        snapshot: Option<SnapshotPayload>,
+        mut messages: Vec<RaftMessage>,
+        mut read_states: Vec<ReadState>,
+    ) {
+        if snapshot.is_some() && self.ready_snapshot.is_none() {
+            self.ready_snapshot = snapshot;
+        }
+        if !messages.is_empty() {
+            messages.append(&mut self.outbox);
+            self.outbox = messages;
+        }
+        if !read_states.is_empty() {
+            read_states.append(&mut self.ready_read_states);
+            self.ready_read_states = read_states;
         }
     }
 

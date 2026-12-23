@@ -132,7 +132,7 @@ fn decode_index_block(raw: &[u8]) -> Result<Vec<BlockIndexEntry>> {
     let payload = &body[..body_len - 4];
 
     let mut cursor = 0;
-    let mut entries = Vec::with_capacity(entry_count);
+    let mut entries = Vec::with_capacity(entry_count.min(1024));
     for _ in 0..entry_count {
         let first_key = read_internal_key(payload, &mut cursor)?;
         let last_key = read_internal_key(payload, &mut cursor)?;

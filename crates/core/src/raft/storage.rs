@@ -4,7 +4,9 @@ use crate::codec::{read_bytes, read_u8, read_u32_le, read_u64_le};
 use crate::env::{FileSystem, ReadableFile, WritableFile};
 use crate::error::{KvError, Result};
 use crate::raft::types::{HardState, RaftEntry, RaftEntryType};
-use crate::storage::wal::{RecoveryMode, WalRecordType, decode_frames, encode_frame};
+use crate::storage::wal::{
+    MAX_WAL_PAYLOAD_LEN, RecoveryMode, WalRecordType, decode_frames, encode_frame,
+};
 
 const TRUNCATE_SUFFIX: u8 = 1;
 const COMPACT_PREFIX: u8 = 2;
@@ -164,7 +166,9 @@ impl<F: FileSystem> RaftWal<F> {
             buf.extend_from_slice(&encode_hard_state(hs)?);
         }
         if !entries.is_empty() {
-            buf.extend_from_slice(&encode_entries(entries)?);
+            for frame in encode_entries_chunked_with_limit(entries, MAX_WAL_PAYLOAD_LEN)? {
+                buf.extend_from_slice(&frame);
+            }
         }
         if buf.is_empty() {
             return Ok(());
@@ -190,15 +194,36 @@ impl<F: FileSystem> RaftWal<F> {
         snapshot_term: u64,
         tail_entries: &[RaftEntry],
     ) -> Result<()> {
-        let new_seq = self.seq + 1;
+        let dir_entries = fs.list_dir()?;
+        let max_existing_seq = dir_entries
+            .iter()
+            .filter_map(|n| parse_raft_wal_seq(n))
+            .max()
+            .unwrap_or(self.seq);
+        let new_seq = max_existing_seq.max(self.seq) + 1;
         let new_name = raft_wal_filename(new_seq);
-        let mut new_file = fs.create_new(&new_name)?;
-        write_full_state(&mut new_file, hard_state, snapshot_index, snapshot_term, tail_entries)?;
-        new_file.sync_data()?;
+        let tmp_name = format!("{new_name}.tmp");
+        let _ = fs.remove(&tmp_name);
+        let mut tmp_file = fs.create_new(&tmp_name)?;
+        if let Err(err) = write_full_state(
+            &mut tmp_file,
+            hard_state,
+            snapshot_index,
+            snapshot_term,
+            tail_entries,
+        )
+        .and_then(|()| tmp_file.sync_data())
+        {
+            drop(tmp_file);
+            let _ = fs.remove(&tmp_name);
+            return Err(err);
+        }
+        drop(tmp_file);
+        fs.rename(&tmp_name, &new_name)?;
         fs.sync_dir()?;
+        let new_file = fs.open_append(&new_name)?;
 
-        let old_files: Vec<String> = fs
-            .list_dir()?
+        let old_files: Vec<String> = dir_entries
             .into_iter()
             .filter(|n| parse_raft_wal_seq(n).is_some_and(|s| s < new_seq))
             .collect();
@@ -229,7 +254,9 @@ fn write_full_state<W: WritableFile>(
     file.write_all(&encode_truncate(COMPACT_PREFIX, snapshot_index, snapshot_term)?)?;
     file.write_all(&encode_hard_state(hard_state)?)?;
     if !entries.is_empty() {
-        file.write_all(&encode_entries(entries)?)?;
+        for frame in encode_entries_chunked_with_limit(entries, MAX_WAL_PAYLOAD_LEN)? {
+            file.write_all(&frame)?;
+        }
     }
     Ok(())
 }
@@ -255,6 +282,41 @@ fn decode_hard_state(raw: &[u8]) -> Result<HardState> {
         voted_for,
         commit_index,
     })
+}
+
+/// Encodes `entries` across one or more `WalRecordType::RaftEntries` frames so that
+/// no single frame payload exceeds `max_payload`.
+pub fn encode_entries_chunked_with_limit(
+    entries: &[RaftEntry],
+    max_payload: usize,
+) -> Result<Vec<Vec<u8>>> {
+    const COUNT_HEADER_LEN: usize = 4;
+    const ENTRY_HEADER_LEN: usize = 8 + 8 + 1 + 4;
+    let mut frames = Vec::new();
+    let mut chunk_start = 0usize;
+    let mut chunk_payload_len = COUNT_HEADER_LEN;
+
+    for (i, e) in entries.iter().enumerate() {
+        let entry_len = ENTRY_HEADER_LEN.saturating_add(e.data.len());
+        if COUNT_HEADER_LEN.saturating_add(entry_len) > max_payload {
+            return Err(KvError::InvalidArgument(format!(
+                "single RaftEntry at index {} ({} bytes) exceeds max WAL payload {}",
+                e.index,
+                COUNT_HEADER_LEN.saturating_add(entry_len),
+                max_payload
+            )));
+        }
+        if i > chunk_start && chunk_payload_len.saturating_add(entry_len) > max_payload {
+            frames.push(encode_entries(&entries[chunk_start..i])?);
+            chunk_start = i;
+            chunk_payload_len = COUNT_HEADER_LEN;
+        }
+        chunk_payload_len = chunk_payload_len.saturating_add(entry_len);
+    }
+    if chunk_start < entries.len() {
+        frames.push(encode_entries(&entries[chunk_start..])?);
+    }
+    Ok(frames)
 }
 
 fn encode_entries(entries: &[RaftEntry]) -> Result<Vec<u8>> {

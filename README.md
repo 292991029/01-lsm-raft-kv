@@ -59,7 +59,7 @@ flowchart TB
 | `range_scan_100` | 10,000 | **19,225** | 43 | 138 | 随机起点 100 键范围扫描 |
 
 - **稳定态空间放大比（SAF）**：`1.06x`（`123.22 MB` / `116.00 MB`，`Levels = [0, 4, 25, 0]`）
-- **估算写放大比（Est. WAF）**：`1.53x`
+- **写放大比（WAF）**：上述历史跑分仅报告估算值 `Est. WAF = 1.53x`；当前 `lsm-raft-runtime bench` 已改为通过 `CountingFs` 统计真实物理写入字节数（`WAF = physical_written / total_logical_written`）
 - **Block Cache**：`hits=57,828`、`misses=205,883`、`evictions=201,769`、`entries=4,114`
 - **10 万 Key 全删空间回收**：`11,491,610 B → 2,027 B`（**`0.02%`**，L0–L3 全部归零）
 
@@ -113,7 +113,7 @@ cargo run --locked --release -p lsm-raft-sim --bin raft-replay -- run target/see
 ## 5. 运行全部测试
 
 ```bash
-# 常规全量单元 + 集成 + DST 测试（含 200 轮崩溃恢复 + 500 轮 MVCC DST + 500 轮 Raft 混沌 DST）
+# 常规全量单元 + 集成 + DST 测试（含 200 轮崩溃恢复 + 500 轮 MVCC DST + 500 轮 Raft 混沌 DST + 盲审回归测试）
 cargo test --workspace
 
 # 100 万 Key 正确性验收测试

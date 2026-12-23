@@ -67,6 +67,13 @@ impl WritableFile for StdWritableFile {
     fn sync_data(&mut self) -> Result<()> {
         self.file.sync_data().map_err(map_io)
     }
+
+    fn truncate(&mut self, size: u64) -> Result<()> {
+        use std::io::{Seek, SeekFrom};
+        self.file.set_len(size).map_err(map_io)?;
+        self.file.seek(SeekFrom::Start(size)).map_err(map_io)?;
+        Ok(())
+    }
 }
 
 pub struct StdReadableFile {

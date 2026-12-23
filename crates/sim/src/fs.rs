@@ -297,6 +297,18 @@ impl WritableFile for SimWritableFile {
         guard.file_sync_count += 1;
         Ok(())
     }
+
+    fn truncate(&mut self, size: u64) -> Result<()> {
+        let target = usize::try_from(size)
+            .map_err(|_| KvError::InvalidArgument("truncate size overflows usize".into()))?;
+        let mut guard = self.fs.lock().unwrap();
+        if let Some(entry) = guard.dirty_files.get_mut(&self.name)
+            && target < entry.dirty.len()
+        {
+            entry.dirty.truncate(target);
+        }
+        Ok(())
+    }
 }
 
 pub struct SimReadableFile {

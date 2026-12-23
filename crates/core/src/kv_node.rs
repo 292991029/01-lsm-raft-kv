@@ -27,6 +27,8 @@ pub struct NodeStepOutput {
     pub applied_txns: Vec<(u64, u64, u64, TxnOutcome)>,
     /// `(log_index, entry_term, data_crc32)` for every entry applied (for `StateMachineSafety`).
     pub applied_log_fingerprints: Vec<(u64, u64, u32)>,
+    /// `(log_index, entry_type)` paired with `applied_log_fingerprints`.
+    pub applied_entry_types: Vec<(u64, RaftEntryType)>,
 }
 
 /// Complete single-node replicated KV state machine combining `RaftNode` + `RaftWal` + `LsmCore`.
@@ -35,6 +37,9 @@ pub struct KvNode<F: FileSystem, R: DeterministicRng> {
     pub raft: RaftNode<R>,
     raft_wal: RaftWal<F>,
     pub lsm: LsmCore<F, R>,
+    pending_applied_txns: Vec<(u64, u64, u64, TxnOutcome)>,
+    pending_applied_log_fingerprints: Vec<(u64, u64, u32)>,
+    pending_applied_entry_types: Vec<(u64, RaftEntryType)>,
 }
 
 impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
@@ -47,13 +52,21 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
     ) -> Result<Self> {
         let mode = lsm_opts.recovery_mode;
         let lsm = LsmCore::open(Arc::clone(&fs), lsm_rng, lsm_opts)?;
-        let (raft_wal, rec) = RaftWal::open_or_create(&*fs, mode)?;
+        let (mut raft_wal, mut rec) = RaftWal::open_or_create(&*fs, mode)?;
         let mut log = RaftLog::new(rec.snapshot_index, rec.snapshot_term, rec.entries);
-        log.applied_index = lsm.applied_index();
+        let lsm_idx = lsm.applied_index();
+        let lsm_term = lsm.applied_term();
+        if lsm_idx > log.snapshot_index && log.term_at(lsm_idx) != Some(lsm_term) {
+            // Repair crash window between `lsm.install_snapshot_atomic` and `raft_wal.compact_and_rotate`.
+            rec.hard_state.commit_index = rec.hard_state.commit_index.max(lsm_idx);
+            raft_wal.compact_and_rotate(&*fs, rec.hard_state, lsm_idx, lsm_term, &[])?;
+            log = RaftLog::new(lsm_idx, lsm_term, Vec::new());
+        }
+        log.applied_index = lsm_idx;
         log.committed_index = log
             .committed_index
             .max(rec.hard_state.commit_index)
-            .max(lsm.applied_index())
+            .max(lsm_idx)
             .min(log.last_index().max(log.snapshot_index));
         let raft = RaftNode::new(raft_cfg, raft_rng, rec.hard_state, log);
         Ok(Self {
@@ -61,6 +74,9 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
             raft,
             raft_wal,
             lsm,
+            pending_applied_txns: Vec::new(),
+            pending_applied_log_fingerprints: Vec::new(),
+            pending_applied_entry_types: Vec::new(),
         })
     }
 
@@ -116,52 +132,135 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
         let mut out = NodeStepOutput::default();
         if !self.raft.has_ready() {
             out.snapshot_export_error = self.fulfill_snapshot_requests().err();
-            out.messages = self.raft.ready().messages;
+            out.messages = self.raft.take_messages();
+            out.applied_txns = std::mem::take(&mut self.pending_applied_txns);
+            out.applied_log_fingerprints =
+                std::mem::take(&mut self.pending_applied_log_fingerprints);
+            out.applied_entry_types = std::mem::take(&mut self.pending_applied_entry_types);
             return Ok(out);
         }
 
-        let ready = self.raft.ready();
+        let mut ready = self.raft.ready();
+
+        // Step 0: If a previous I/O error poisoned `raft_wal`, rotate cleanly before persisting.
+        let mut wal_already_persisted = false;
+        if self.raft_wal.is_poisoned() {
+            let log = self.raft.log();
+            let rotate_res = self.raft_wal.compact_and_rotate(
+                &*self.fs,
+                self.raft.hard_state(),
+                log.snapshot_index,
+                log.snapshot_term,
+                log.all_entries(),
+            );
+            if let Err(err) = rotate_res {
+                self.raft
+                    .restore_ready(ready.snapshot, ready.messages, ready.read_states);
+                return Err(err);
+            }
+            wal_already_persisted = true;
+        }
 
         // Step 1: Persist hard state, truncation, and new entries BEFORE sending messages.
-        self.raft_wal.persist_ready(
-            ready.truncate_suffix_from,
-            ready.hard_state,
-            &ready.entries,
-        )?;
-        let persisted_index = ready
-            .entries
-            .last()
-            .map_or(self.raft.log().persisted_index, |e| e.index);
+        if !wal_already_persisted
+            && let Err(err) = self.raft_wal.persist_ready(
+                ready.truncate_suffix_from,
+                ready.hard_state,
+                &ready.entries,
+            )
+        {
+            self.raft
+                .restore_ready(ready.snapshot, ready.messages, ready.read_states);
+            return Err(err);
+        }
+        let persisted_index = if wal_already_persisted {
+            self.raft.log().last_index()
+        } else {
+            ready
+                .entries
+                .last()
+                .map_or(self.raft.log().persisted_index, |e| e.index)
+        };
 
         let mut installed_snapshot_index = 0u64;
 
         // Step 2: Install snapshot atomically if received.
-        if let Some(snap) = ready.snapshot {
-            let meta = snap.meta;
+        if let Some(snap) = ready.snapshot.take() {
+            let meta = snap.meta.clone();
             let level_count = meta.level_count as usize;
             let mut level_files: Vec<Vec<Bytes>> = (0..level_count).map(|_| Vec::new()).collect();
-            for (fm, bytes) in meta.files.iter().zip(snap.file_bytes.into_iter()) {
+            for (fm, bytes) in meta.files.iter().zip(snap.file_bytes.iter().cloned()) {
                 let idx = fm.level as usize;
-                if idx < level_files.len() {
-                    level_files[idx].push(bytes);
+                if idx >= level_files.len() {
+                    self.raft.advance(ReadyAck {
+                        persisted_hard_state: ready.hard_state,
+                        persisted_index,
+                        applied_index: self.lsm.applied_index(),
+                        installed_snapshot_index: 0,
+                    });
+                    self.raft
+                        .restore_ready(None, ready.messages, ready.read_states);
+                    return Err(KvError::Corruption(format!(
+                        "snapshot file level {} >= level_count {}",
+                        fm.level, meta.level_count
+                    )));
                 }
+                level_files[idx].push(bytes);
             }
-            self.lsm.install_snapshot_atomic(
-                meta.snapshot_index,
-                meta.snapshot_term,
-                meta.gc_floor,
-                level_files,
-            )?;
-            // Persist raft_wal rotation BEFORE removing old segments.
-            self.raft.log_mut().install_snapshot(meta.snapshot_index, meta.snapshot_term);
-            let tail = self.raft.log().all_entries().to_vec();
-            self.raft_wal.compact_and_rotate(
+            let lsm_already_has_snap = self.lsm.applied_index() == meta.snapshot_index
+                && self.lsm.applied_term() == meta.snapshot_term;
+            if !lsm_already_has_snap
+                && let Err(err) = self.lsm.install_snapshot_atomic(
+                    meta.snapshot_index,
+                    meta.snapshot_term,
+                    meta.gc_floor,
+                    level_files,
+                )
+            {
+                self.raft.advance(ReadyAck {
+                    persisted_hard_state: ready.hard_state,
+                    persisted_index,
+                    applied_index: self.lsm.applied_index(),
+                    installed_snapshot_index: 0,
+                });
+                self.raft
+                    .restore_ready(Some(snap), ready.messages, ready.read_states);
+                return Err(err);
+            }
+            // Persist raft_wal rotation BEFORE mutating log prefix or removing old segments.
+            let tail: Vec<_> = if self.raft.log().term_at(meta.snapshot_index)
+                == Some(meta.snapshot_term)
+            {
+                self.raft
+                    .log()
+                    .all_entries()
+                    .iter()
+                    .filter(|e| e.index > meta.snapshot_index)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if let Err(err) = self.raft_wal.compact_and_rotate(
                 &*self.fs,
                 self.raft.hard_state(),
                 meta.snapshot_index,
                 meta.snapshot_term,
                 &tail,
-            )?;
+            ) {
+                self.raft.advance(ReadyAck {
+                    persisted_hard_state: ready.hard_state,
+                    persisted_index,
+                    applied_index: self.lsm.applied_index(),
+                    installed_snapshot_index: 0,
+                });
+                self.raft
+                    .restore_ready(Some(snap), ready.messages, ready.read_states);
+                return Err(err);
+            }
+            self.raft
+                .log_mut()
+                .install_snapshot(meta.snapshot_index, meta.snapshot_term);
             installed_snapshot_index = meta.snapshot_index;
         }
 
@@ -173,55 +272,81 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
                 continue;
             }
             let fp_crc = crc32(&entry.data);
-            match entry.entry_type {
-                RaftEntryType::Noop => {
-                    let batch = LsmWriteBatch {
-                        commit_ts: entry.index,
-                        raft_meta: Some(crate::storage::RaftBatchMeta {
-                            applied_index: entry.index,
-                            applied_term: entry.term,
-                            gc_floor: self.lsm.gc_floor(),
-                        }),
-                        client_dedup: Vec::new(),
-                        ops: Vec::new(),
-                    };
-                    self.apply_batch_with_backpressure(batch)?;
-                }
-                RaftEntryType::AdvanceGcFloor => {
-                    if let Some(RaftCommand::AdvanceGcFloor(new_floor)) =
-                        RaftCommand::decode_data(entry.entry_type, &entry.data)?
-                    {
-                        let effective_floor = self.lsm.gc_floor().max(new_floor);
+            let apply_res: Result<Option<(u64, u64, u64, TxnOutcome)>> = (|| {
+                match entry.entry_type {
+                    RaftEntryType::Noop => {
                         let batch = LsmWriteBatch {
                             commit_ts: entry.index,
-                            raft_meta: Some(RaftBatchMeta {
+                            raft_meta: Some(crate::storage::RaftBatchMeta {
                                 applied_index: entry.index,
                                 applied_term: entry.term,
-                                gc_floor: effective_floor,
+                                gc_floor: self.lsm.gc_floor(),
                             }),
                             client_dedup: Vec::new(),
                             ops: Vec::new(),
                         };
                         self.apply_batch_with_backpressure(batch)?;
+                        Ok(None)
+                    }
+                    RaftEntryType::AdvanceGcFloor => {
+                        if let Some(RaftCommand::AdvanceGcFloor(new_floor)) =
+                            RaftCommand::decode_data(entry.entry_type, &entry.data)?
+                        {
+                            let effective_floor = self.lsm.gc_floor().max(new_floor);
+                            let batch = LsmWriteBatch {
+                                commit_ts: entry.index,
+                                raft_meta: Some(RaftBatchMeta {
+                                    applied_index: entry.index,
+                                    applied_term: entry.term,
+                                    gc_floor: effective_floor,
+                                }),
+                                client_dedup: Vec::new(),
+                                ops: Vec::new(),
+                            };
+                            self.apply_batch_with_backpressure(batch)?;
+                        }
+                        Ok(None)
+                    }
+                    RaftEntryType::TxnCommit => {
+                        if let Some(RaftCommand::TxnCommit(payload)) =
+                            RaftCommand::decode_data(entry.entry_type, &entry.data)?
+                        {
+                            let outcome =
+                                self.apply_txn_commit(entry.index, entry.term, &payload)?;
+                            Ok(Some((
+                                entry.index,
+                                payload.client_id,
+                                payload.seq_id,
+                                outcome,
+                            )))
+                        } else {
+                            Ok(None)
+                        }
                     }
                 }
-                RaftEntryType::TxnCommit => {
-                    if let Some(RaftCommand::TxnCommit(payload)) =
-                        RaftCommand::decode_data(entry.entry_type, &entry.data)?
-                    {
-                        let outcome = self.apply_txn_commit(entry.index, entry.term, &payload)?;
-                        out.applied_txns.push((
-                            entry.index,
-                            payload.client_id,
-                            payload.seq_id,
-                            outcome,
-                        ));
-                    }
+            })();
+            let maybe_txn = match apply_res {
+                Ok(t) => t,
+                Err(err) => {
+                    self.raft.advance(ReadyAck {
+                        persisted_hard_state: ready.hard_state,
+                        persisted_index,
+                        applied_index,
+                        installed_snapshot_index,
+                    });
+                    self.raft
+                        .restore_ready(None, ready.messages, ready.read_states);
+                    return Err(err);
                 }
-            }
+            };
             applied_index = entry.index;
-            out.applied_log_fingerprints
+            if let Some(txn) = maybe_txn {
+                self.pending_applied_txns.push(txn);
+            }
+            self.pending_applied_log_fingerprints
                 .push((entry.index, entry.term, fp_crc));
+            self.pending_applied_entry_types
+                .push((entry.index, entry.entry_type));
         }
 
         // Step 4: Advance Raft cursors BEFORE compaction checks.
@@ -237,17 +362,23 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
         if threshold > 0
             && self.lsm.applied_index()
                 >= self.raft.log().snapshot_index.saturating_add(threshold)
+            && let Err(err) = self.trigger_local_snapshot()
         {
-            self.trigger_local_snapshot()?;
+            self.raft
+                .restore_ready(None, ready.messages, ready.read_states);
+            return Err(err);
         }
 
         // Step 6: Fulfill lagging follower snapshot requests (if leader).
         out.snapshot_export_error = self.fulfill_snapshot_requests().err();
         let mut msgs = ready.messages;
-        msgs.extend(self.raft.ready().messages);
+        msgs.extend(self.raft.take_messages());
 
         out.messages = msgs;
         out.read_states = ready.read_states;
+        out.applied_txns = std::mem::take(&mut self.pending_applied_txns);
+        out.applied_log_fingerprints = std::mem::take(&mut self.pending_applied_log_fingerprints);
+        out.applied_entry_types = std::mem::take(&mut self.pending_applied_entry_types);
         Ok(out)
     }
 
@@ -373,8 +504,17 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
         if snap_idx <= self.raft.log().snapshot_index {
             return Ok(());
         }
-        self.raft.log_mut().compact_to(snap_idx, snap_term);
-        let tail = self.raft.log().all_entries().to_vec();
+        // Persist latest metadata even when active/immutable memtables were empty
+        // (e.g. only Noop / AdvanceGcFloor entries applied since last flush).
+        self.lsm.persist_meta()?;
+        let tail: Vec<_> = self
+            .raft
+            .log()
+            .all_entries()
+            .iter()
+            .filter(|e| e.index > snap_idx)
+            .cloned()
+            .collect();
         self.raft_wal.compact_and_rotate(
             &*self.fs,
             self.raft.hard_state(),
@@ -382,6 +522,7 @@ impl<F: FileSystem, R: DeterministicRng> KvNode<F, R> {
             snap_term,
             &tail,
         )?;
+        self.raft.log_mut().compact_to(snap_idx, snap_term);
         Ok(())
     }
 
@@ -466,10 +607,18 @@ fn encode_dedup_value(seq_id: u64, outcome: &TxnOutcome) -> Bytes {
             buf.push(tag);
             match reason {
                 AbortReason::WriteWriteConflict { key }
-                | AbortReason::ReadWriteConflict { key }
-                | AbortReason::RangeConflict { start: key, .. } => {
+                | AbortReason::ReadWriteConflict { key } => {
                     buf.extend_from_slice(&(key.len() as u32).to_le_bytes());
                     buf.extend_from_slice(key);
+                }
+                AbortReason::RangeConflict { start, end } => {
+                    buf.extend_from_slice(&(start.len() as u32).to_le_bytes());
+                    buf.extend_from_slice(start);
+                    // Preserve byte-for-byte legacy encoding when `end` is empty.
+                    if !end.is_empty() {
+                        buf.extend_from_slice(&(end.len() as u32).to_le_bytes());
+                        buf.extend_from_slice(end);
+                    }
                 }
                 AbortReason::StaleReadTimestamp { read_ts, gc_floor } => {
                     buf.extend_from_slice(&read_ts.to_le_bytes());
@@ -508,10 +657,13 @@ fn decode_dedup_value(raw: &[u8]) -> Result<(u64, TxnOutcome)> {
                 3 => {
                     let len = read_u32_le(raw, &mut c)? as usize;
                     let start = Bytes::copy_from_slice(read_bytes(raw, &mut c, len)?);
-                    AbortReason::RangeConflict {
-                        start,
-                        end: Bytes::new(),
-                    }
+                    let end = if c < raw.len() {
+                        let end_len = read_u32_le(raw, &mut c)? as usize;
+                        Bytes::copy_from_slice(read_bytes(raw, &mut c, end_len)?)
+                    } else {
+                        Bytes::new()
+                    };
+                    AbortReason::RangeConflict { start, end }
                 }
                 4 => AbortReason::StaleReadTimestamp {
                     read_ts: read_u64_le(raw, &mut c)?,
@@ -603,5 +755,17 @@ mod tests {
             assert_eq!(seq, 7);
             assert_eq!(encode_dedup_value(seq, &outcome).as_ref(), raw.as_slice());
         }
+    }
+
+    #[test]
+    fn range_conflict_end_round_trips_in_dedup_codec() {
+        let outcome = TxnOutcome::Aborted(AbortReason::RangeConflict {
+            start: Bytes::from_static(b"a"),
+            end: Bytes::from_static(b"z"),
+        });
+        let encoded = encode_dedup_value(9, &outcome);
+        let (seq, decoded) = decode_dedup_value(&encoded).unwrap();
+        assert_eq!(seq, 9);
+        assert_eq!(decoded, outcome);
     }
 }

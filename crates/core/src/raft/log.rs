@@ -113,7 +113,7 @@ impl RaftLog {
             }
             if filtered.is_empty() {
                 if leader_commit > self.committed_index {
-                    self.committed_index = leader_commit.min(self.last_index());
+                    self.committed_index = leader_commit.min(self.snapshot_index);
                 }
                 return AppendOutcome::Matched {
                     match_index: self.snapshot_index,

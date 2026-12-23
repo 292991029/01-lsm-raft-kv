@@ -35,6 +35,7 @@ struct PendingClientRead {
     node_id: NodeId,
     key: Bytes,
     invoke_ms: u64,
+    confirmed_index: Option<u64>,
 }
 
 /// Deterministic multi-node Raft + MVCC + LSM cluster harness.
@@ -219,8 +220,12 @@ impl SimCluster {
         for (idx, term, crc) in out.applied_log_fingerprints {
             self.invariants.record_applied(idx, term, crc)?;
         }
+        for (idx, entry_type) in out.applied_entry_types {
+            self.invariants.record_applied_type(idx, entry_type)?;
+        }
 
-        for (_log_idx, client_id, seq_id, outcome) in out.applied_txns {
+        for (log_idx, client_id, seq_id, outcome) in out.applied_txns {
+            self.invariants.record_applied_outcome(log_idx, &outcome)?;
             match outcome {
                 TxnOutcome::Committed { .. } => self.total_committed += 1,
                 TxnOutcome::Aborted(_) => self.total_aborted += 1,
@@ -241,12 +246,25 @@ impl SimCluster {
         }
 
         for rs in out.read_states {
-            if let Some(pending) = self.pending_reads.remove(&rs.ctx)
-                && let Some(node) = self.nodes.get(&pending.node_id)
-                && node.lsm.applied_index() >= rs.index
+            if let Some(pending) = self.pending_reads.get_mut(&rs.ctx) {
+                pending.confirmed_index = Some(rs.index);
+            }
+        }
+        let ready_ctxs: Vec<(ReadCtx, NodeId, u64)> = self
+            .pending_reads
+            .iter()
+            .filter_map(|(&ctx, pending)| {
+                let idx = pending.confirmed_index?;
+                let node = self.nodes.get(&pending.node_id)?;
+                (node.lsm.applied_index() >= idx).then_some((ctx, pending.node_id, idx))
+            })
+            .collect();
+        for (ctx, node_id, idx) in ready_ctxs {
+            if let Some(pending) = self.pending_reads.remove(&ctx)
+                && let Some(node) = self.nodes.get(&node_id)
             {
                 let val = node
-                    .get_at(&pending.key, rs.index)
+                    .get_at(&pending.key, idx)
                     .map_err(|e| format!("read_index get_at failed: {e:?}"))?;
                 self.total_reads_ok += 1;
                 self.history.push(LinEvent {
@@ -420,7 +438,12 @@ impl SimCluster {
         node.read_index(ctx).map_err(|e| e.to_string())?;
         self.pending_reads.insert(
             ctx,
-            PendingClientRead { node_id: leader, key, invoke_ms },
+            PendingClientRead {
+                node_id: leader,
+                key,
+                invoke_ms,
+                confirmed_index: None,
+            },
         );
         self.drive_node_ready(leader, invoke_ms)
     }
@@ -450,7 +473,11 @@ impl SimCluster {
         let id = self.node_ids[idx];
         if let Some(node) = self.nodes.get_mut(&id) {
             let safe_wm = node.lsm.gc_floor();
-            if let Some(mut task) = node.lsm.plan_compaction(safe_wm) {
+            if let Some(mut task) = node
+                .lsm
+                .plan_compaction(safe_wm)
+                .map_err(|e| format!("node {id} plan_compaction error: {e}"))?
+            {
                 while matches!(
                     node.lsm.step_compaction(&mut task, 16)
                         .map_err(|e| format!("node {id} compaction error: {e}"))?,

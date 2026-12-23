@@ -330,6 +330,7 @@ pub fn decode_frames(raw: &[u8], mode: RecoveryMode) -> Result<DecodedFrames> {
 pub struct WalWriter<F: FileSystem> {
     wal_id: u64,
     file: F::Writable,
+    written_bytes: u64,
     poisoned: bool,
 }
 
@@ -341,6 +342,7 @@ impl<F: FileSystem> WalWriter<F> {
         Ok(Self {
             wal_id,
             file,
+            written_bytes: 0,
             poisoned: false,
         })
     }
@@ -354,7 +356,8 @@ impl<F: FileSystem> WalWriter<F> {
     }
 
     /// Appends a single `LsmWriteBatch` frame and optionally calls `sync_data()`.
-    /// On any I/O error, marks this handle poisoned so callers must rotate to a new WAL.
+    /// On any I/O error, rolls back the uncommitted tail (best-effort truncate) and marks
+    /// this handle poisoned so callers must rotate to a new WAL.
     pub fn append_batch(&mut self, batch: &LsmWriteBatch, sync: bool) -> Result<()> {
         if self.poisoned {
             return Err(KvError::Io(format!(
@@ -364,14 +367,19 @@ impl<F: FileSystem> WalWriter<F> {
         }
         let payload = batch.encode_payload()?;
         let frame = encode_frame(WalRecordType::LsmWriteBatch as u8, &payload)?;
+        let prev_len = self.written_bytes;
         if let Err(err) = self.file.write_all(&frame) {
+            let _ = self.file.truncate(prev_len);
             self.poisoned = true;
             return Err(err);
         }
         if sync && let Err(err) = self.file.sync_data() {
+            let _ = self.file.truncate(prev_len);
+            let _ = self.file.sync_data();
             self.poisoned = true;
             return Err(err);
         }
+        self.written_bytes = self.written_bytes.saturating_add(frame.len() as u64);
         Ok(())
     }
 

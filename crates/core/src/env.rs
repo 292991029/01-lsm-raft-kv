@@ -4,7 +4,7 @@ use bytes::Bytes;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
-use crate::error::Result;
+use crate::error::{KvError, Result};
 
 /// Logical clock abstraction. Core code must never read OS wall time directly.
 pub trait Clock {
@@ -106,6 +106,11 @@ pub trait WritableFile {
 
     /// Flush all prior writes of this file to stable storage (`fdatasync`/`fsync`).
     fn sync_data(&mut self) -> Result<()>;
+
+    /// Truncate the file to `size` bytes (best-effort rollback of an unsynced tail after I/O error).
+    fn truncate(&mut self, _size: u64) -> Result<()> {
+        Err(KvError::Io("writable file truncate unsupported".into()))
+    }
 }
 
 pub trait ReadableFile {

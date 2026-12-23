@@ -1,11 +1,90 @@
 use std::fs;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use lsm_raft_core::env::{DeterministicRng, FileSystem, SeededRng};
-use lsm_raft_core::error::KvError;
+use lsm_raft_core::env::{DeterministicRng, FileSystem, SeededRng, WritableFile};
+use lsm_raft_core::error::{KvError, Result};
 use lsm_raft_core::storage::{LsmCore, LsmOptions};
 use lsm_raft_runtime::StdFs;
+
+struct CountingWritable<W: WritableFile> {
+    inner: W,
+    written: Arc<AtomicU64>,
+}
+
+impl<W: WritableFile> WritableFile for CountingWritable<W> {
+    fn write_all(&mut self, data: &[u8]) -> Result<()> {
+        self.inner.write_all(data)?;
+        self.written.fetch_add(data.len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn sync_data(&mut self) -> Result<()> {
+        self.inner.sync_data()
+    }
+
+    fn truncate(&mut self, size: u64) -> Result<()> {
+        self.inner.truncate(size)
+    }
+}
+
+struct CountingFs {
+    inner: StdFs,
+    written: Arc<AtomicU64>,
+}
+
+impl CountingFs {
+    fn new(inner: StdFs) -> Self {
+        Self {
+            inner,
+            written: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn written_bytes(&self) -> u64 {
+        self.written.load(Ordering::Relaxed)
+    }
+}
+
+impl FileSystem for CountingFs {
+    type Writable = CountingWritable<<StdFs as FileSystem>::Writable>;
+    type Readable = <StdFs as FileSystem>::Readable;
+
+    fn open_append(&self, name: &str) -> Result<Self::Writable> {
+        Ok(CountingWritable {
+            inner: self.inner.open_append(name)?,
+            written: Arc::clone(&self.written),
+        })
+    }
+
+    fn create_new(&self, name: &str) -> Result<Self::Writable> {
+        Ok(CountingWritable {
+            inner: self.inner.create_new(name)?,
+            written: Arc::clone(&self.written),
+        })
+    }
+
+    fn open_read(&self, name: &str) -> Result<Self::Readable> {
+        self.inner.open_read(name)
+    }
+
+    fn rename(&self, from: &str, to: &str) -> Result<()> {
+        self.inner.rename(from, to)
+    }
+
+    fn remove(&self, name: &str) -> Result<()> {
+        self.inner.remove(name)
+    }
+
+    fn list_dir(&self) -> Result<Vec<String>> {
+        self.inner.list_dir()
+    }
+
+    fn sync_dir(&self) -> Result<()> {
+        self.inner.sync_dir()
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -57,7 +136,8 @@ fn percentile_us(samples: &mut [u64], pct: f64) -> u64 {
 fn run_benchmark(num_keys: u64, sync_on_write: bool) {
     let dir = std::env::temp_dir().join(format!("lsm-raft-bench-{}-{}", num_keys, sync_on_write));
     let _ = fs::remove_dir_all(&dir);
-    let fs = Arc::new(StdFs::open_dir(&dir).expect("create bench dir"));
+    let raw_fs = StdFs::open_dir(&dir).expect("create bench dir");
+    let fs = Arc::new(CountingFs::new(raw_fs));
 
     let mut opts = LsmOptions::default();
     opts.sync_on_write = sync_on_write;
@@ -130,11 +210,12 @@ fn run_benchmark(num_keys: u64, sync_on_write: bool) {
         percentile_us(&mut lat, 0.99)
     );
 
-    let disk_bytes = dir_size_bytes(&fs);
+    let disk_bytes = dir_size_bytes(&fs.inner);
+    let physical_written = fs.written_bytes();
     let live_logical = num_keys * logical_bytes_per_op;
     let total_logical_written = num_keys * 2 * logical_bytes_per_op;
     let saf = disk_bytes as f64 / live_logical as f64;
-    let waf_approx = (disk_bytes as f64 + total_logical_written as f64) / total_logical_written as f64;
+    let waf = physical_written as f64 / total_logical_written as f64;
 
     // 3. Point Get Hit
     let read_ops = (num_keys / 10).max(1_000).min(100_000);
@@ -197,7 +278,7 @@ fn run_benchmark(num_keys: u64, sync_on_write: bool) {
 
     println!();
     println!(
-        "Disk footprint: {disk_bytes} B | Live logical: {live_logical} B | SAF={saf:.2}x | Est. WAF={waf_approx:.2}x | Levels={:?}",
+        "Disk footprint: {disk_bytes} B | Physical written: {physical_written} B | Live logical: {live_logical} B | SAF={saf:.2}x | WAF={waf:.2}x | Levels={:?}",
         lsm.level_sst_counts()
     );
     let cs = lsm.cache_stats();

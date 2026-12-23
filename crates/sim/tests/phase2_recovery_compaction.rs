@@ -258,7 +258,7 @@ fn run_crash_dst_seed(seed: u64) {
             }
         } else if op < 90 {
             if active_comp.is_none() {
-                active_comp = lsm.plan_compaction_latest();
+                active_comp = lsm.plan_compaction_latest().unwrap();
             }
             if let Some(mut task) = active_comp.take()
                 && matches!(

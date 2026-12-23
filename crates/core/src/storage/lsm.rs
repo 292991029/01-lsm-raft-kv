@@ -82,9 +82,18 @@ pub enum CompactionProgress {
     },
 }
 
+#[derive(Clone, Copy, Debug)]
+struct MemTableMetaSnapshot {
+    applied_index: u64,
+    applied_term: u64,
+    max_ts: u64,
+    gc_floor: u64,
+}
+
 /// Explicit steppable Flush task converting the oldest immutable MemTable into L0 SSTable(s).
 pub struct FlushTask {
     mem_id: u64,
+    meta: MemTableMetaSnapshot,
     iter: crate::storage::memtable::MemTableIterator,
     builder: Option<SsTableBuilder>,
     completed_sst_ids: Vec<u64>,
@@ -94,6 +103,7 @@ pub struct FlushTask {
 struct ImmEntry {
     mem: Arc<MemTable>,
     wal_ids: Vec<u64>,
+    meta: MemTableMetaSnapshot,
 }
 
 /// Lightweight snapshot of current LSM state for lock-free concurrent reads.
@@ -381,10 +391,15 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         // Step 4: Replay WAL files with wal_id >= min_wal_id in ascending order.
         let mut active_mem = MemTable::new(1);
         let mut max_ts = mstate.max_ts;
+        for sst in l0.iter().chain(levels.iter().flatten()) {
+            max_ts = max_ts.max(sst.meta().max_ts);
+        }
+        let initial_max_ts = max_ts;
         let mut applied_index = mstate.applied_index;
         let mut applied_term = mstate.applied_term;
         let mut gc_floor = mstate.gc_floor;
         let mut replayed_wal_ids = Vec::new();
+        let mut empty_wals_to_remove = Vec::new();
 
         wal_files_to_replay.sort_by_key(|(id, _)| *id);
         for (wal_id, name) in wal_files_to_replay {
@@ -417,10 +432,30 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
             if has_data {
                 replayed_wal_ids.push(wal_id);
             } else if decoded.truncated_bytes > 0 || wal_id >= mstate.min_wal_id {
-                // Keep track of empty/truncated WALs so they get cleaned up once rotated.
-                let _ = fs.remove(&name);
-                fs.sync_dir()?;
+                empty_wals_to_remove.push(name);
             }
+        }
+
+        // Persist metadata advanced by empty-ops WALs (e.g. Noop / AdvanceGcFloor)
+        // BEFORE unlinking those WAL files.
+        let wal_advanced = applied_index > mstate.applied_index
+            || applied_term > mstate.applied_term
+            || gc_floor > mstate.gc_floor
+            || max_ts > initial_max_ts;
+        if !empty_wals_to_remove.is_empty() {
+            if wal_advanced {
+                manifest.append(&ManifestRecord::UpdateMeta {
+                    applied_index,
+                    applied_term,
+                    max_ts,
+                    gc_floor,
+                    min_wal_id: mstate.min_wal_id,
+                })?;
+            }
+            for name in empty_wals_to_remove {
+                let _ = fs.remove(&name);
+            }
+            fs.sync_dir()?;
         }
 
         // Step 5: Open a brand-new WAL file for subsequent writes (never append to recovered tail).
@@ -611,6 +646,10 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         }
         self.ensure_active_capacity()?;
 
+        if self.active_wal.is_poisoned() {
+            self.rotate_active_wal()?;
+        }
+
         if let Err(err) = self
             .active_wal
             .append_batch(&batch, self.options.sync_on_write)
@@ -640,11 +679,30 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         Ok(())
     }
 
+    fn append_manifest(&mut self, record: &ManifestRecord) -> Result<()> {
+        if self.manifest.is_poisoned() {
+            self.manifest.recover(&*self.fs)?;
+        }
+        self.manifest.append(record)
+    }
+
+    /// Durably persists current Raft/LSM metadata (`applied_index`, `applied_term`,
+    /// `max_ts`, `gc_floor`, `min_wal_id`) into `MANIFEST` even when no memtable data
+    /// needs to be flushed.
+    pub fn persist_meta(&mut self) -> Result<()> {
+        self.append_manifest(&ManifestRecord::UpdateMeta {
+            applied_index: self.applied_index,
+            applied_term: self.applied_term,
+            max_ts: self.current_ts(),
+            gc_floor: self.gc_floor,
+            min_wal_id: self.min_wal_id,
+        })
+    }
+
     fn rotate_active_wal(&mut self) -> Result<()> {
         let new_wal_id = self.next_wal_id;
         let new_wal = WalWriter::create(&*self.fs, new_wal_id)?;
-        self.manifest
-            .append(&ManifestRecord::NewMemtable { new_wal_id })?;
+        self.append_manifest(&ManifestRecord::NewMemtable { new_wal_id })?;
         self.next_wal_id += 1;
         self.active_wal = new_wal;
         self.active_wal_ids.push(new_wal_id);
@@ -678,8 +736,7 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         // Create and record the new WAL BEFORE swapping the active MemTable.
         let new_wal_id = self.next_wal_id;
         let new_wal = WalWriter::create(&*self.fs, new_wal_id)?;
-        self.manifest
-            .append(&ManifestRecord::NewMemtable { new_wal_id })?;
+        self.append_manifest(&ManifestRecord::NewMemtable { new_wal_id })?;
         self.next_wal_id += 1;
 
         let new_mem = Arc::new(MemTable::new(self.next_mem_id));
@@ -690,6 +747,12 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         self.immutable.push_back(ImmEntry {
             mem: old_mem,
             wal_ids: old_wal_ids,
+            meta: MemTableMetaSnapshot {
+                applied_index: self.applied_index,
+                applied_term: self.applied_term,
+                max_ts: self.current_ts(),
+                gc_floor: self.gc_floor,
+            },
         });
         Ok(())
     }
@@ -699,6 +762,7 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         let oldest = self.immutable.front()?;
         Some(FlushTask {
             mem_id: oldest.mem.id(),
+            meta: oldest.meta,
             iter: MemTable::iter_owned(Arc::clone(&oldest.mem)),
             builder: None,
             completed_sst_ids: Vec::new(),
@@ -774,14 +838,15 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
             .unwrap_or_else(|| self.active_wal.wal_id());
         let new_min_wal_id = self.min_wal_id.max(remaining_min);
 
-        // Step 3: Commit MANIFEST atomically (all emitted L0 SST IDs in ONE record).
-        self.manifest.append(&ManifestRecord::AddL0 {
+        // Step 3: Commit MANIFEST atomically (all emitted L0 SST IDs in ONE record),
+        // using the metadata snapshot captured when THIS immutable memtable was frozen.
+        self.append_manifest(&ManifestRecord::AddL0 {
             sst_ids: task.completed_sst_ids.clone(),
             min_wal_id: new_min_wal_id,
-            max_ts: self.current_ts(),
-            applied_index: self.applied_index,
-            applied_term: self.applied_term,
-            gc_floor: self.gc_floor,
+            max_ts: task.meta.max_ts,
+            applied_index: task.meta.applied_index,
+            applied_term: task.meta.applied_term,
+            gc_floor: task.meta.gc_floor,
         })?;
 
         // Step 4: Update in-memory state, then remove obsolete WAL files.
@@ -823,20 +888,24 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
     }
 
     /// Selects a Leveled Compaction task using the caller-provided safe `gc_watermark`.
-    pub fn plan_compaction(&self, gc_watermark: u64) -> Option<CompactionTask<F>> {
-        let plan = pick_compaction(&self.l0, &self.levels, &self.options)?;
-        CompactionTask::from_plan(plan, gc_watermark).ok()
+    pub fn plan_compaction(&self, gc_watermark: u64) -> Result<Option<CompactionTask<F>>> {
+        let Some(plan) = pick_compaction(&self.l0, &self.levels, &self.options) else {
+            return Ok(None);
+        };
+        Ok(Some(CompactionTask::from_plan(plan, gc_watermark)?))
     }
 
     /// Convenience helper using `self.current_ts()` (no active long-running snapshots).
-    pub fn plan_compaction_latest(&self) -> Option<CompactionTask<F>> {
+    pub fn plan_compaction_latest(&self) -> Result<Option<CompactionTask<F>>> {
         self.plan_compaction(self.current_ts())
     }
 
     /// Forces one compaction step starting from L0 or the highest non-bottom occupied level.
-    pub fn plan_forced_compaction(&self, gc_watermark: u64) -> Option<CompactionTask<F>> {
-        let plan = pick_forced_compaction(&self.l0, &self.levels)?;
-        CompactionTask::from_plan(plan, gc_watermark).ok()
+    pub fn plan_forced_compaction(&self, gc_watermark: u64) -> Result<Option<CompactionTask<F>>> {
+        let Some(plan) = pick_forced_compaction(&self.l0, &self.levels) else {
+            return Ok(None);
+        };
+        Ok(Some(CompactionTask::from_plan(plan, gc_watermark)?))
     }
 
     /// Advances a Compaction task by up to `budget_entries` input entries.
@@ -886,7 +955,7 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         }
 
         // Step 3: Append atomic Compaction record to MANIFEST.
-        self.manifest.append(&ManifestRecord::Compaction {
+        self.append_manifest(&ManifestRecord::Compaction {
             target_level: task.target_level as u8,
             input_sst_ids: task.input_sst_ids.clone(),
             output_sst_ids: task.completed_sst_ids.clone(),
@@ -913,7 +982,7 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
     }
 
     pub fn compact_once(&mut self, gc_watermark: u64) -> Result<bool> {
-        let Some(mut task) = self.plan_compaction(gc_watermark) else {
+        let Some(mut task) = self.plan_compaction(gc_watermark)? else {
             return Ok(false);
         };
         loop {
@@ -925,7 +994,7 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
     }
 
     pub fn compact_forced_once(&mut self, gc_watermark: u64) -> Result<bool> {
-        let Some(mut task) = self.plan_forced_compaction(gc_watermark) else {
+        let Some(mut task) = self.plan_forced_compaction(gc_watermark)? else {
             return Ok(false);
         };
         loop {
@@ -1044,6 +1113,13 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         level_files: Vec<Vec<Bytes>>,
     ) -> Result<()> {
         let extra_levels = self.levels.len();
+        if level_files.len() > 1 + extra_levels {
+            return Err(KvError::Corruption(format!(
+                "snapshot level_count {} exceeds local LSM level_count {}",
+                level_files.len(),
+                1 + extra_levels
+            )));
+        }
         let mut new_level_ids: Vec<Vec<u64>> = Vec::with_capacity(1 + extra_levels);
         let mut new_l0: VecDeque<Arc<SsTable<F>>> = VecDeque::new();
         let mut new_levels: Vec<Vec<Arc<SsTable<F>>>> =
@@ -1100,12 +1176,15 @@ impl<F: FileSystem, R: DeterministicRng> LsmCore<F, R> {
         let new_wal = WalWriter::create(&*self.fs, new_wal_id)?;
         self.next_wal_id += 1;
 
-        self.manifest.append(&ManifestRecord::InstallSnapshot {
+        self.append_manifest(&ManifestRecord::InstallSnapshot {
             snapshot_index,
             snapshot_term,
             gc_floor,
             levels: new_level_ids,
             new_wal_id,
+            max_ts: new_max_ts.max(self.current_ts()),
+            max_seen_sst_id: self.next_sst_id.saturating_sub(1),
+            max_seen_wal_id: new_wal_id,
         })?;
 
         // Step 4: Swap in-memory state, then delete superseded SSTs and WALs.

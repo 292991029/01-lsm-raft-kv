@@ -161,7 +161,7 @@ impl<F: FileSystem, R: DeterministicRng> MvccEngine<F, R> {
         self.lsm.flush_next_immutable()
     }
 
-    pub fn plan_compaction(&self) -> Option<CompactionTask<F>> {
+    pub fn plan_compaction(&self) -> Result<Option<CompactionTask<F>>> {
         self.lsm.plan_compaction(self.watermark())
     }
 

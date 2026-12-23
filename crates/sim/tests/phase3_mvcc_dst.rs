@@ -441,7 +441,7 @@ fn run_mvcc_dst_seed(seed: u64, profile: ChaosProfile, steps: usize) -> RunSumma
             }
             SimEvent::CompactStep => {
                 if active_comp.is_none() {
-                    active_comp = eng.plan_compaction();
+                    active_comp = eng.plan_compaction().unwrap();
                 }
                 if let Some(mut task) = active_comp.take() {
                     match eng.step_compaction(&mut task, 5).unwrap() {

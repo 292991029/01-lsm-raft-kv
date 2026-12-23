@@ -61,7 +61,7 @@ pub fn pick_compaction<F: FileSystem>(
     }
 
     // Rule 1: L0 -> L1 when L0 reaches trigger count.
-    if l0.len() >= options.l0_compaction_trigger {
+    if !l0.is_empty() && l0.len() >= options.l0_compaction_trigger.max(1) {
         let mut input_ssts: Vec<Arc<SsTable<F>>> = l0.iter().cloned().collect();
         let min_key = input_ssts
             .iter()

@@ -246,7 +246,7 @@ function state(f){
   const rows=$('rows');
   rows.replaceChildren();
   const live=f.nodes.filter(n=>n.role!=='Offline');
-  const applied=Math.max(...live.map(n=>n.applied));
+  const applied=live.length?Math.max(...live.map(n=>n.applied)):0;
   for(const n of f.nodes){
     const row=document.createElement('tr');
     const off=n.role==='Offline';
